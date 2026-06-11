@@ -22319,8 +22319,12 @@ ed -s 'src/util/gpu_device.cpp' <<'PATCHEND'
 .
 1399d
 1398a
-    // Load the system shaderc, not a bundled copy.
-    if (!lib.Open(DynamicLibrary::GetVersionedFilename("shaderc_shared").c_str(), error))
+    // Load the system shaderc, not a bundled copy. Runtime packages ship the versioned
+    // SONAME, not the bare linker name. Arch/Gentoo expose libshaderc_shared.so; Fedora et al.
+    // ship libshaderc_shared.so.1; Debian renames it to libshaderc.so.1.
+    if (!lib.Open(DynamicLibrary::GetVersionedFilename("shaderc_shared").c_str(), &lerror) &&
+        !lib.Open(DynamicLibrary::GetVersionedFilename("shaderc_shared", 1).c_str(), &lerror) &&
+        !lib.Open(DynamicLibrary::GetVersionedFilename("shaderc", 1).c_str(), error))
 .
 1395a
 #if defined(__LIBRETRO__) && (defined(__ANDROID__) || defined(__APPLE__) || defined(_WIN32) || defined(GOOSE_LIBRETRO_STATIC_DEPS))
