@@ -453,7 +453,7 @@ SWITCH_RA_NRO    := $(SWITCH_DIST_DIR)/goosestation_libretro_libnx.nro
 # Override SWITCH_UAM_PREFIX to relocate (Dockerfile passes a fixed container dir).
 SWITCH_UAM_PREFIX ?= $(CACHE_DIR)/switch-uam
 SWITCH_UAM_STAMP := $(CACHE_DIR)/switch-uam.stamp
-$(SWITCH_UAM_STAMP): $(ROOT)/build-switch-uam.sh $(ROOT)/uam_redef.sh $(ROOT)/uam_prefix.h $(wildcard $(ROOT)/patches/uam/*.patch)
+$(SWITCH_UAM_STAMP): $(ROOT)/build-switch-uam.sh $(ROOT)/uam_redef.sh $(ROOT)/uam_prefix.h
 	@PREFIX="$(SWITCH_UAM_PREFIX)" bash $(ROOT)/build-switch-uam.sh
 	@mkdir -p $(dir $@)
 	@touch $@

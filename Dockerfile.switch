@@ -44,16 +44,15 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         libshaderc-dev \
         libspirv-cross-c-shared-dev
 
-# UAM: runtime GLSL→DKSH compiler for deko3d (RSDuck fork). Built — patched to
-# disable the broken experimental PostRADualIssue pass — into a self-contained
-# prefix via the SAME script the host build uses (build-switch-uam.sh), so both
-# paths produce an identical patched libuam. SWITCH_UAM_PREFIX is consumed by
-# `make switch-retroarch` below (LIBDIRS prepend)
+# UAM: runtime GLSL→DKSH compiler for deko3d (our fork's goose-fixes branch:
+# RSDuck's library support + Maxwell dual-issue and FB_WPOS_Y_TRANSFORM fixes).
+# Built into a self-contained prefix via the SAME script the host build uses
+# (build-switch-uam.sh), so both paths produce an identical libuam.
+# SWITCH_UAM_PREFIX is consumed by `make switch-retroarch` below (LIBDIRS prepend)
 RUN apt-get update && eatmydata apt-get install -y --no-install-recommends meson python3-mako bison flex
-ARG UAM_COMMIT=6599d8e32a735baec09dc5a4549622cb82bd829a
+ARG UAM_COMMIT=f92e27e1c991250143d736cf1b6920228b08d735
 ENV SWITCH_UAM_PREFIX=/opt/goose-uam
 COPY uam_redef.sh uam_prefix.h build-switch-uam.sh /tmp/uamsrc/
-COPY patches/uam/ /tmp/uamsrc/patches/uam/
 RUN UAM_COMMIT=${UAM_COMMIT} PREFIX=${SWITCH_UAM_PREFIX} bash /tmp/uamsrc/build-switch-uam.sh \
     && rm -rf /tmp/uamsrc
 
