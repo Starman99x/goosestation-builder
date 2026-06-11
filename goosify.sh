@@ -13087,6 +13087,7 @@ cat > 'src/goosestation-libretro/main.cpp' <<'PATCHEND'
  */
 
 #include "libretro.h"
+#include "version.h"
 
 #include "core/achievements.h"
 #include "core/bus.h"
@@ -18191,7 +18192,7 @@ RETRO_API void retro_get_system_info(struct retro_system_info* info)
 {
   std::memset(info, 0, sizeof(*info));
   info->library_name = "GooseStation";
-  info->library_version = "0.5.1 (" __DATE__ " " __TIME__ ")";
+  info->library_version = GOOSESTATION_VERSION " (" __DATE__ " " __TIME__ ")";
   info->valid_extensions = "cue|bin|img|mdf|chd|pbp|iso|m3u|exe|psf|psxexe";
   info->need_fullpath = true;
   info->block_extract = true;
@@ -18682,6 +18683,13 @@ cat > 'src/goosestation-libretro/overlays/cursor_only.cfg' <<'PATCHEND'
 overlays = 1
 overlay0_full_screen = true
 overlay0_descs = 0
+PATCHEND
+mkdir -p 'src/goosestation-libretro'
+# Add: src/goosestation-libretro/version.h
+cat > 'src/goosestation-libretro/version.h' <<'PATCHEND'
+#pragma once
+
+#define GOOSESTATION_VERSION "0.6"
 PATCHEND
 # Modify: src/util/CMakeLists.txt
 ed -s 'src/util/CMakeLists.txt' <<'PATCHEND'
