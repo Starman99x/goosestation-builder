@@ -3,7 +3,11 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-UPSTREAM_COMMIT="3a10c16b10d3dd23155ccd83a3af97c421d3cab1"
+UPSTREAM_COMMIT="$(sed -n 's/^UPSTREAM_COMMIT := //p' "${SCRIPT_DIR}/Makefile")"
+if [ -z "$UPSTREAM_COMMIT" ]; then
+    echo "ERROR: could not read UPSTREAM_COMMIT from ${SCRIPT_DIR}/Makefile" >&2
+    exit 1
+fi
 UPSTREAM_URL="https://github.com/stenzek/duckstation/archive/${UPSTREAM_COMMIT}.tar.gz"
 
 CACHE_DIR="${SCRIPT_DIR}/.cache"
@@ -65,7 +69,8 @@ fi
 
 # ── 4. Goosify ────────────────────────────────────────────────────────────────
 
-if [ ! -f "${SRC_DIR}/.goosified" ]; then
+GOOSIFY_HASH="$(sha256sum "${SCRIPT_DIR}/goosify.sh" | cut -d' ' -f1)"
+if [ ! -f "${SRC_DIR}/.goosified" ] || [ "$(cat "${SRC_DIR}/.goosified")" != "$GOOSIFY_HASH" ]; then
     rm -rf "$SRC_DIR"
     mkdir -p "$SRC_ROOT"
     echo "==> Extracting source..."
@@ -73,7 +78,7 @@ if [ ! -f "${SRC_DIR}/.goosified" ]; then
     echo "==> Goosifying..."
     cp "${SCRIPT_DIR}/goosify.sh" "${SRC_DIR}/goosify.sh"
     (cd "$SRC_DIR" && bash ./goosify.sh)
-    touch "${SRC_DIR}/.goosified"
+    echo "$GOOSIFY_HASH" > "${SRC_DIR}/.goosified"
 fi
 
 # ── 5. Build static deps ──────────────────────────────────────────────────────
