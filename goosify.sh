@@ -2314,6 +2314,20 @@ inline const char* GetDefaultFullscreenUITheme() { return ""; }
 PATCHEND
 # Modify: src/core/game_database.cpp
 ed -s 'src/core/game_database.cpp' <<'PATCHEND'
+1517a
+#elif defined(__SWITCH__)
+          // newlib has no timegm(); convert via days-from-civil.
+          {
+            const int y = parsed_time.tm_year + 1900 - (parsed_time.tm_mon < 2 ? 1 : 0);
+            const int era = (y >= 0 ? y : y - 399) / 400;
+            const unsigned yoe = static_cast<unsigned>(y - era * 400);
+            const unsigned m = static_cast<unsigned>(parsed_time.tm_mon + 1);
+            const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + static_cast<unsigned>(parsed_time.tm_mday) - 1;
+            const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+            const s64 days = static_cast<s64>(era) * 146097 + static_cast<s64>(doe) - 719468;
+            entry->release_date = days * 86400 + parsed_time.tm_hour * 3600 + parsed_time.tm_min * 60 + parsed_time.tm_sec;
+          }
+.
 939a
 #endif
 .
