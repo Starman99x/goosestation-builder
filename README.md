@@ -11,6 +11,7 @@ Run `make help` for the full target list and pinned commits.
 | Target | Output | Native | Docker |
 |--------|--------|--------|--------|
 | linux | `.so` (x86_64) | `make linux` | `make docker-linux` |
+| freebsd | `.so` (host arch) | `gmake freebsd` | — |
 | android | `.so` (arm64) | `make android` | `make docker-android` |
 | windows | `.dll` (x86_64) | `make windows` | `make docker-windows` |
 | macos | `.dylib` (host arch) | `make macos` | — |
@@ -32,6 +33,16 @@ Native builds cache downloads and cross-compiled deps in `.cache/`.
 Build libs (Arch package names): `zstd libjpeg-turbo libpng libwebp
 cpuinfo-pytorch-git zlib systemd-libs vulkan-headers shaderc spirv-cross
 libglvnd`
+
+### FreeBSD
+- Use `gmake` (this Makefile is GNU make; FreeBSD's base `make` is bmake):
+  `pkg install gmake cmake bash git curl ed python3`
+- Build libs: `pkg install png libjpeg-turbo webp zstd vulkan-headers
+  shaderc spirv-cross`
+- First run builds cpuinfo (static, `-fPIC`) into `.cache/freebsd-<arch>/deps/`;
+  everything else comes from `/usr/local`.
+- The `latest` pkg repository is recommended over `quarterly` to avoid stale
+  shaderc/spirv-cross.
 
 ### Android
 - Android NDK (tested with r29). Auto-detected from `ANDROID_NDK`,

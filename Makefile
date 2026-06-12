@@ -34,6 +34,9 @@ HOST_ARCH := $(shell uname -m)
 LINUX_BUILD_DIR ?= $(CACHE_DIR)/linux-$(HOST_ARCH)
 LINUX_DEPS_DIR ?= $(LINUX_BUILD_DIR)/deps
 
+FREEBSD_BUILD_DIR ?= $(CACHE_DIR)/freebsd-$(HOST_ARCH)
+FREEBSD_DEPS_DIR ?= $(FREEBSD_BUILD_DIR)/deps
+
 MINGW_PREFIX ?= x86_64-w64-mingw32
 MINGW_BUILD_DIR ?= $(CACHE_DIR)/mingw
 MINGW_DEPS_DIR ?= $(MINGW_BUILD_DIR)/deps
@@ -55,7 +58,7 @@ test -n "$$v" || { echo "ERROR: could not extract GOOSESTATION_VERSION from vers
 sed "s/^display_version = .*/display_version = \"$$v\"/" $(ROOT)/goosestation_libretro.info > $(1)
 endef
 
-.PHONY: all linux linux-unstripped linux-static linux-static-unstripped android android-unstripped windows windows-unstripped macos macos-unstripped switch switch-retroarch clean distclean prepare help
+.PHONY: all linux linux-unstripped linux-static linux-static-unstripped freebsd freebsd-unstripped android android-unstripped windows windows-unstripped macos macos-unstripped switch switch-retroarch clean distclean prepare help
 
 help:
 	@echo "Targets:"
@@ -63,6 +66,8 @@ help:
 	@echo "  linux-unstripped    same, keep debug symbols (.unstripped.so)"
 	@echo "  linux-static        build stripped libretro core for host Linux (deps baked in)"
 	@echo "  linux-static-unstripped  same, keep debug symbols (.unstripped.so)"
+	@echo "  freebsd             build stripped libretro core for host FreeBSD (system libs; use gmake)"
+	@echo "  freebsd-unstripped  same, keep debug symbols (.unstripped.so)"
 	@echo "  android             build stripped libretro core for Android (arm64)"
 	@echo "  android-unstripped  same, keep debug symbols (.unstripped.so)"
 	@echo "  windows             build stripped libretro core for Windows x64 (mingw cross via LLVM)"
@@ -118,6 +123,11 @@ LINUX_DIST_DIR := $(DIST_DIR)/linux-$(HOST_ARCH)
 LINUX_BUILT := $(BUILD_ROOT)/linux/src/goosestation-libretro/goosestation_libretro.so
 LINUX_UNSTRIPPED := $(LINUX_DIST_DIR)/goosestation_libretro.unstripped.so
 LINUX_SO := $(LINUX_DIST_DIR)/goosestation_libretro.so
+
+FREEBSD_DIST_DIR := $(DIST_DIR)/freebsd-$(HOST_ARCH)
+FREEBSD_BUILT := $(BUILD_ROOT)/freebsd/src/goosestation-libretro/goosestation_libretro.so
+FREEBSD_UNSTRIPPED := $(FREEBSD_DIST_DIR)/goosestation_libretro.unstripped.so
+FREEBSD_SO := $(FREEBSD_DIST_DIR)/goosestation_libretro.so
 
 # linux-static: like linux, but every external dep (zlib/zstd/png/jpeg/webp/
 # shaderc/spirv-cross/cpuinfo) is built static
@@ -175,6 +185,47 @@ $(LINUX_SO): $(LINUX_UNSTRIPPED)
 	@$(STRIP) --strip-unneeded $@
 	@echo ""
 	@echo "Linux core built (stripped):"
+	@echo "  $@"
+
+freebsd: $(FREEBSD_SO)
+freebsd-unstripped: $(FREEBSD_UNSTRIPPED)
+
+$(FREEBSD_UNSTRIPPED): prepare $(FREEBSD_DEPS_DIR)/.deps-ready
+	@echo "==> Configuring FreeBSD build"
+	@PKG_CONFIG_PATH="$(FREEBSD_DEPS_DIR)/lib/pkgconfig:$${PKG_CONFIG_PATH}" \
+		$(CMAKE) -S $(SRC_DIR) -B $(BUILD_ROOT)/freebsd \
+		-DCMAKE_BUILD_TYPE=Release \
+		-DBUILD_LIBRETRO=ON \
+		-DBUILD_REGTEST=OFF \
+		-DBUILD_TESTS=OFF \
+		-DENABLE_OPENGL=ON \
+		-DENABLE_VULKAN=ON \
+		-DCMAKE_MODULE_PATH=$(SRC_DIR)/cmake \
+		-DCMAKE_PREFIX_PATH="$(FREEBSD_DEPS_DIR);/usr/local;$(SRC_DIR)/cmake" \
+		-DCMAKE_CXX_FLAGS="-Wno-invalid-offsetof" \
+		-Wno-dev
+	@echo "==> Building"
+	@$(CMAKE) --build $(BUILD_ROOT)/freebsd --parallel $(JOBS) --target goosestation_libretro
+	@mkdir -p $(FREEBSD_DIST_DIR)
+	@cp $(FREEBSD_BUILT) $@
+	@$(call install_info,$(FREEBSD_DIST_DIR)/goosestation_libretro.info)
+	@cp $(SRC_DIR)/src/goosestation-libretro/overlays/cursor_only.cfg $(FREEBSD_DIST_DIR)/cursor_only.cfg
+	@echo ""
+	@echo "FreeBSD core built (unstripped):"
+	@echo "  $@"
+
+ifneq ($(filter $(CACHE_DIR)/%,$(FREEBSD_DEPS_DIR)),)
+$(FREEBSD_DEPS_DIR)/.deps-ready: $(ROOT)/build-linux-deps.sh
+	@echo "==> Building FreeBSD extras into $(FREEBSD_BUILD_DIR)..."
+	@BUILD_DIR=$(FREEBSD_BUILD_DIR) bash $(ROOT)/build-linux-deps.sh
+	@touch $@
+endif
+
+$(FREEBSD_SO): $(FREEBSD_UNSTRIPPED)
+	@cp $< $@
+	@$(STRIP) --strip-unneeded $@
+	@echo ""
+	@echo "FreeBSD core built (stripped):"
 	@echo "  $@"
 
 linux-static: $(LINUX_STATIC_SO)
