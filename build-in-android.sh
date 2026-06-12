@@ -34,7 +34,7 @@ echo "==> running apt full-upgrade to avoid breaking curl..."
 DEBIAN_FRONTEND=noninteractive apt full-upgrade -y -o Dpkg::Options::='--force-confnew'
 
 echo "==> Installing Termux packages..."
-pkg install -y cmake clang lld llvm binutils make git curl python p7zip ed xz-utils
+pkg install -y cmake clang lld llvm binutils make git curl python python-yaml p7zip ed xz-utils
 
 # ── 2. NDK r29 (lzhiyong aarch64 build) ──────────────────────────────────────
 
