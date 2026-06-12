@@ -14,7 +14,7 @@
 # syntax=docker/dockerfile:1.6
 FROM docker.io/devkitpro/devkita64:20260219@sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282 AS builder
 
-ARG UPSTREAM_COMMIT=3a10c16b10d3dd23155ccd83a3af97c421d3cab1
+ARG UPSTREAM_COMMIT=e8938f06347e4837c32ef4c71c21cbd43245f244
 ARG RETROARCH_BRANCH=deko3d-driver-shaders
 
 ENV DEBIAN_FRONTEND=noninteractive
