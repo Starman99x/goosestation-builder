@@ -43,6 +43,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         ca-certificates \
         tar \
         xz-utils \
+        zstd \
         unzip \
         ed \
         python3 \

@@ -1,5 +1,6 @@
 brew "cmake"
 brew "ninja"
+brew "pkgconf"
 brew "shaderc"
 brew "spirv-cross"
 brew "vulkan-headers"

@@ -42,6 +42,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         pkg-config \
         zlib1g-dev \
         libzstd-dev \
+        zstd \
         libpng-dev \
         libjpeg62-turbo-dev \
         libwebp-dev \
