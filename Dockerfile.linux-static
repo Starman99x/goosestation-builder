@@ -39,7 +39,6 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         xz-utils \
         ed \
         python3 \
-        python3-yaml \
         pkg-config \
         libsdl3-dev \
         libudev-dev \

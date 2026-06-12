@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Patch: e8938f06347e4837c32ef4c71c21cbd43245f244 → GooseStation 0.6
+# Patch: e8938f06347e4837c32ef4c71c21cbd43245f244 → GooseStation 0.6 WORKING
 # M = smart ed (indent→s, del→d, add→a), A = copy file, D = rm
 set -e
 echo 'GOOSIFYING...'
@@ -429,229 +429,388 @@ set_target_properties(zstd::libzstd_shared PROPERTIES
 mark_as_advanced(zstd_LIBRARY)
 PATCHEND
 mkdir -p 'cmake'
-# Add: cmake/generate_gamedb.py
-cat > 'cmake/generate_gamedb.py' <<'PATCHEND'
-#!/usr/bin/env python3
-"""Generate a C++ source file from gamedb.yaml and discsets.yaml.
+# Add: cmake/GenerateGameDB.cmake
+cat > 'cmake/GenerateGameDB.cmake' <<'PATCHEND'
+# Generate a compact C++ game-database lookup table from gamedb.yaml and
+# discsets.yaml using the vendored rapidyaml parser. Codegen runs on the build
+# host; when cross-compiling we can't execute a target-arch binary, so the
+# generator is built via a native superbuild.
+#
+# Included from src/core/CMakeLists.txt within the BUILD_LIBRETRO branch, so it
+# runs in that directory scope and sees the `core` target.
 
-The output is a compact lookup table containing only compatibility-relevant
-fields (traits, settings, controllers, libcrypt, codes, title).  The script
-is intentionally schema-agnostic: it passes through whatever keys it finds
-under 'traits' and 'settings' as string arrays, so new upstream fields
-propagate automatically.
+set(GAMEDB_YAML "${CMAKE_SOURCE_DIR}/data/resources/gamedb.yaml")
+set(DISCSETS_YAML "${CMAKE_SOURCE_DIR}/data/resources/discsets.yaml")
+set(GAMEDB_GEN_SRC "${CMAKE_SOURCE_DIR}/cmake/generate_gamedb.cpp")
 
-Usage:
-    generate_gamedb.py <gamedb.yaml> <discsets.yaml> <output.cpp>
-"""
+if(CMAKE_CROSSCOMPILING)
+  set(GAMEDB_GEN_DIR "${CMAKE_BINARY_DIR}/gamedb_gen_host")
+  set(GAMEDB_GEN_EXE "${GAMEDB_GEN_DIR}/gamedb_gen")
+  include(ExternalProject)
+  ExternalProject_Add(gamedb_gen_host
+    SOURCE_DIR "${CMAKE_SOURCE_DIR}/cmake/gamedb_gen_host"
+    BINARY_DIR "${GAMEDB_GEN_DIR}"
+    CMAKE_ARGS
+      -DCMAKE_BUILD_TYPE=Release
+      "-DDEP_DIR=${CMAKE_SOURCE_DIR}/dep"
+      "-DGEN_SRC=${GAMEDB_GEN_SRC}"
+    INSTALL_COMMAND ""
+    BUILD_BYPRODUCTS "${GAMEDB_GEN_EXE}"
+  )
+  set(GAMEDB_GEN_DEP gamedb_gen_host)
+else()
+  add_executable(gamedb_gen "${GAMEDB_GEN_SRC}")
+  target_link_libraries(gamedb_gen PRIVATE rapidyaml)
+  set(GAMEDB_GEN_EXE "$<TARGET_FILE:gamedb_gen>")
+  set(GAMEDB_GEN_DEP gamedb_gen)
+endif()
 
-import sys
-import yaml
+add_custom_command(
+  OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated_gamedb.cpp"
+  COMMAND "${GAMEDB_GEN_EXE}"
+    "${GAMEDB_YAML}" "${DISCSETS_YAML}"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated_gamedb.cpp"
+  DEPENDS "${GAMEDB_YAML}" "${DISCSETS_YAML}" "${GAMEDB_GEN_SRC}" ${GAMEDB_GEN_DEP}
+  COMMENT "Generating game database lookup table"
+)
+target_sources(core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated_gamedb.cpp")
+PATCHEND
+mkdir -p 'cmake/gamedb_gen_host'
+# Add: cmake/gamedb_gen_host/CMakeLists.txt
+cat > 'cmake/gamedb_gen_host/CMakeLists.txt' <<'PATCHEND'
+# Standalone host build of the gamedb generator, used when the main build is
+# cross-compiling and therefore cannot run a target-arch binary. Driven by the
+# ExternalProject in src/core/CMakeLists.txt, which passes DEP_DIR (repo dep/)
+# and GEN_SRC (generator source) and builds this with the host compiler.
+cmake_minimum_required(VERSION 3.19)
+project(gamedb_gen_host CXX)
 
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-def escape_c_string(s):
-    """Escape a string for use as a C string literal."""
-    out = []
-    for ch in s:
-        if ch == '\\':
-            out.append('\\\\')
-        elif ch == '"':
-            out.append('\\"')
-        elif ch == '\n':
-            out.append('\\n')
-        elif ch == '\t':
-            out.append('\\t')
-        elif ch == '\r':
-            out.append('\\r')
-        elif ord(ch) < 0x20:
-            out.append(f'\\x{ord(ch):02x}')
-        else:
-            out.append(ch)
-    return ''.join(out)
+add_subdirectory("${DEP_DIR}/fast_float" fast_float)
+add_subdirectory("${DEP_DIR}/rapidyaml" rapidyaml)
 
+add_executable(gamedb_gen "${GEN_SRC}")
+target_link_libraries(gamedb_gen PRIVATE rapidyaml)
+PATCHEND
+mkdir -p 'cmake'
+# Add: cmake/generate_gamedb.cpp
+cat > 'cmake/generate_gamedb.cpp' <<'PATCHEND'
+// Generate a C++ source file from gamedb.yaml and discsets.yaml.
+//
+// The output is a compact lookup table containing only compatibility-relevant
+// fields (traits, settings, controllers, libcrypt, codes, title). It is
+// intentionally schema-agnostic: whatever keys appear under 'traits' and
+// 'settings' pass through as string arrays, so new upstream fields propagate
+// automatically.
+//
+// This reuses the vendored rapidyaml parser (the same one the runtime uses),
+//
+// Usage:
+//     generate_gamedb <gamedb.yaml> <discsets.yaml> <output.cpp>
 
-def main():
-    if len(sys.argv) != 4:
-        print(f"usage: {sys.argv[0]} <gamedb.yaml> <discsets.yaml> <output.cpp>",
-              file=sys.stderr)
-        sys.exit(1)
+#include <ryml.hpp>
+#include <ryml_std.hpp>
 
-    gamedb_path, discsets_path, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+#include <cstdio>
+#include <fstream>
+#include <map>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
 
-    with open(gamedb_path, 'r', encoding='utf-8') as f:
-        gamedb = yaml.safe_load(f)
+static std::string ReadFile(const char* path)
+{
+  std::ifstream f(path, std::ios::binary);
+  std::ostringstream ss;
+  ss << f.rdbuf();
+  return ss.str();
+}
 
-    with open(discsets_path, 'r', encoding='utf-8') as f:
-        discsets = yaml.safe_load(f) or []
+static std::string ToStr(c4::csubstr s)
+{
+  return std::string(s.str, s.len);
+}
 
-    # Collect entries that have any compat-relevant data: traits, settings,
-    # libcrypt, or explicit controller lists (for unsupported-controller warnings).
-    entries = {}
-    for serial, entry in gamedb.items():
-        if ('traits' in entry or 'settings' in entry or
-                'libcrypt' in entry or 'controllers' in entry):
-            entries[serial] = entry
+// Escape a string for use as a C string literal. Bytes < 0x20 become \xNN;
+// UTF-8 multibyte sequences (all bytes >= 0x80) pass through unchanged.
+static std::string EscapeCString(const std::string& s)
+{
+  std::string out;
+  out.reserve(s.size());
+  for (unsigned char ch : s)
+  {
+    switch (ch)
+    {
+      case '\\': out += "\\\\"; break;
+      case '"': out += "\\\""; break;
+      case '\n': out += "\\n"; break;
+      case '\t': out += "\\t"; break;
+      case '\r': out += "\\r"; break;
+      default:
+        if (ch < 0x20)
+        {
+          char buf[8];
+          std::snprintf(buf, sizeof(buf), "\\x%02x", ch);
+          out += buf;
+        }
+        else
+        {
+          out += static_cast<char>(ch);
+        }
+    }
+  }
+  return out;
+}
 
-    # Include entries referenced by disc sets — multi-disc games need the
-    # serial→entry mapping for shared memory card naming.
-    discset_serials = set()
-    for ds in discsets:
-        for s in ds.get('serials', []):
-            discset_serials.add(s)
-    for serial, entry in gamedb.items():
-        if serial in discset_serials and serial not in entries:
-            entries[serial] = entry
+static bool HasChild(const ryml::ConstNodeRef& n, const char* key)
+{
+  return n.is_map() && n.find_child(ryml::to_csubstr(key)).valid();
+}
 
-    # Sort entries by serial for binary search
-    sorted_serials = sorted(entries.keys())
+static std::vector<std::string> ListVals(const ryml::ConstNodeRef& n)
+{
+  std::vector<std::string> v;
+  if (n.valid())
+  {
+    for (ryml::ConstNodeRef c : n.cchildren())
+      v.push_back(ToStr(c.val()));
+  }
+  return v;
+}
 
-    lines = []
-    w = lines.append
+static std::string Quoted(const std::string& s)
+{
+  return "\"" + EscapeCString(s) + "\"";
+}
 
-    w('// Auto-generated from gamedb.yaml and discsets.yaml — do not edit.')
-    w('// This file is compiled only in __LIBRETRO__ builds.')
-    w('#include <cstddef>')
-    w('#include <cstdint>')
-    w('')
-    w('namespace GameDatabase {')
-    w('namespace Generated {')
-    w('')
+int main(int argc, char** argv)
+{
+  if (argc != 4)
+  {
+    std::fprintf(stderr, "usage: %s <gamedb.yaml> <discsets.yaml> <output.cpp>\n", argv[0]);
+    return 1;
+  }
 
-    # --- Trait arrays ---
-    w('// Per-entry trait name arrays (null-terminated)')
-    for i, serial in enumerate(sorted_serials):
-        entry = entries[serial]
-        traits = entry.get('traits', [])
-        if not traits:
-            continue
-        items = ', '.join(f'"{escape_c_string(t)}"' for t in traits)
-        w(f'static const char* const s_traits_{i}[] = {{{items}, nullptr}};')
+  std::string gamedb_buf = ReadFile(argv[1]);
+  std::string discsets_buf = ReadFile(argv[2]);
 
-    w('')
+  ryml::Tree gtree =
+    ryml::parse_in_place(ryml::to_csubstr(argv[1]), ryml::substr(&gamedb_buf[0], gamedb_buf.size()));
+  ryml::Tree dtree =
+    ryml::parse_in_place(ryml::to_csubstr(argv[2]), ryml::substr(&discsets_buf[0], discsets_buf.size()));
 
-    # --- Setting key/value arrays ---
-    w('// Per-entry setting key-value pairs (key=nullptr terminates)')
-    w('struct SettingPair { const char* key; const char* value; };')
-    for i, serial in enumerate(sorted_serials):
-        entry = entries[serial]
-        settings = entry.get('settings', {})
-        if not settings:
-            continue
-        pairs = ', '.join(
-            f'{{"{escape_c_string(str(k))}", "{escape_c_string(str(v))}"}}'
-            for k, v in settings.items()
-        )
-        w(f'static const SettingPair s_settings_{i}[] = {{{pairs}, {{nullptr, nullptr}}}};')
+  const ryml::ConstNodeRef groot = gtree.rootref();
+  const ryml::ConstNodeRef droot = dtree.rootref();
 
-    w('')
+  // Collect entries with any compat-relevant data. std::map keeps serials sorted
+  // ascending, matching the binary-search order the runtime expects.
+  std::map<std::string, ryml::ConstNodeRef> entries;
+  for (ryml::ConstNodeRef e : groot.cchildren())
+  {
+    if (HasChild(e, "traits") || HasChild(e, "settings") || HasChild(e, "libcrypt") ||
+        HasChild(e, "controllers"))
+    {
+      entries.emplace(ToStr(e.key()), e);
+    }
+  }
 
-    # --- Controller arrays ---
-    w('// Per-entry controller name arrays (null-terminated)')
-    for i, serial in enumerate(sorted_serials):
-        entry = entries[serial]
-        controllers = entry.get('controllers', None)
-        if controllers is None:
-            continue
-        items = ', '.join(f'"{escape_c_string(c)}"' for c in controllers)
-        w(f'static const char* const s_controllers_{i}[] = {{{items}, nullptr}};')
+  // Include entries referenced by disc sets (multi-disc games need the
+  // serial->entry mapping for shared memory card naming).
+  std::set<std::string> discset_serials;
+  for (ryml::ConstNodeRef ds : droot.cchildren())
+  {
+    const ryml::ConstNodeRef serials = ds.find_child(ryml::to_csubstr("serials"));
+    if (serials.valid())
+    {
+      for (ryml::ConstNodeRef s : serials.cchildren())
+        discset_serials.insert(ToStr(s.val()));
+    }
+  }
+  for (ryml::ConstNodeRef e : groot.cchildren())
+  {
+    const std::string serial = ToStr(e.key());
+    if (discset_serials.count(serial) && !entries.count(serial))
+      entries.emplace(serial, e);
+  }
 
-    w('')
+  std::vector<std::string> serials;
+  serials.reserve(entries.size());
+  for (const auto& kv : entries)
+    serials.push_back(kv.first);
 
-    # --- Code (alternate serial) arrays ---
-    w('// Per-entry alternate serial code arrays (null-terminated)')
-    for i, serial in enumerate(sorted_serials):
-        entry = entries[serial]
-        codes = entry.get('codes', [])
-        if not codes:
-            continue
-        items = ', '.join(f'"{escape_c_string(str(c))}"' for c in codes)
-        w(f'static const char* const s_codes_{i}[] = {{{items}, nullptr}};')
+  std::string o;
+  auto w = [&](const std::string& line) { o += line; o += '\n'; };
 
-    w('')
+  w("// Auto-generated from gamedb.yaml and discsets.yaml \xe2\x80\x94 do not edit.");
+  w("// This file is compiled only in __LIBRETRO__ builds.");
+  w("#include <cstddef>");
+  w("#include <cstdint>");
+  w("");
+  w("namespace GameDatabase {");
+  w("namespace Generated {");
+  w("");
 
-    # --- Main entry table ---
-    w('struct GameEntry {')
-    w('  const char* serial;')
-    w('  const char* const* trait_names;')
-    w('  const SettingPair* settings;')
-    w('  const char* const* controller_names;')
-    w('  const char* const* codes;')
-    w('  bool has_controllers;')
-    w('  bool libcrypt;')
-    w('};')
-    w('')
-    w(f'extern const GameEntry s_entries[] = {{')
+  w("// Per-entry trait name arrays (null-terminated)");
+  for (size_t i = 0; i < serials.size(); i++)
+  {
+    const std::vector<std::string> traits = ListVals(entries[serials[i]].find_child(ryml::to_csubstr("traits")));
+    if (traits.empty())
+      continue;
+    std::string items;
+    for (size_t j = 0; j < traits.size(); j++)
+    {
+      if (j)
+        items += ", ";
+      items += Quoted(traits[j]);
+    }
+    w("static const char* const s_traits_" + std::to_string(i) + "[] = {" + items + ", nullptr};");
+  }
+  w("");
 
-    for i, serial in enumerate(sorted_serials):
-        entry = entries[serial]
-        traits = entry.get('traits', [])
-        settings = entry.get('settings', {})
-        controllers = entry.get('controllers', None)
-        codes = entry.get('codes', [])
-        libcrypt = entry.get('libcrypt', False)
+  w("// Per-entry setting key-value pairs (key=nullptr terminates)");
+  w("struct SettingPair { const char* key; const char* value; };");
+  for (size_t i = 0; i < serials.size(); i++)
+  {
+    const ryml::ConstNodeRef settings = entries[serials[i]].find_child(ryml::to_csubstr("settings"));
+    if (!settings.valid() || !settings.has_children())
+      continue;
+    std::string pairs;
+    bool first = true;
+    for (ryml::ConstNodeRef kv : settings.cchildren())
+    {
+      if (!first)
+        pairs += ", ";
+      first = false;
+      pairs += "{" + Quoted(ToStr(kv.key())) + ", " + Quoted(ToStr(kv.val())) + "}";
+    }
+    w("static const SettingPair s_settings_" + std::to_string(i) + "[] = {" + pairs + ", {nullptr, nullptr}};");
+  }
+  w("");
 
-        traits_ref = f's_traits_{i}' if traits else 'nullptr'
-        settings_ref = f's_settings_{i}' if settings else 'nullptr'
-        controllers_ref = f's_controllers_{i}' if controllers is not None else 'nullptr'
-        codes_ref = f's_codes_{i}' if codes else 'nullptr'
-        has_controllers = 'true' if controllers is not None else 'false'
-        libcrypt_str = 'true' if libcrypt else 'false'
+  w("// Per-entry controller name arrays (null-terminated)");
+  for (size_t i = 0; i < serials.size(); i++)
+  {
+    const ryml::ConstNodeRef controllers = entries[serials[i]].find_child(ryml::to_csubstr("controllers"));
+    if (!controllers.valid())
+      continue;
+    const std::vector<std::string> v = ListVals(controllers);
+    std::string items;
+    for (size_t j = 0; j < v.size(); j++)
+    {
+      if (j)
+        items += ", ";
+      items += Quoted(v[j]);
+    }
+    w("static const char* const s_controllers_" + std::to_string(i) + "[] = {" + items + ", nullptr};");
+  }
+  w("");
 
-        w(f'  {{"{escape_c_string(serial)}", '
-          f'{traits_ref}, {settings_ref}, {controllers_ref}, {codes_ref}, '
-          f'{has_controllers}, {libcrypt_str}}},')
+  w("// Per-entry alternate serial code arrays (null-terminated)");
+  for (size_t i = 0; i < serials.size(); i++)
+  {
+    const std::vector<std::string> codes = ListVals(entries[serials[i]].find_child(ryml::to_csubstr("codes")));
+    if (codes.empty())
+      continue;
+    std::string items;
+    for (size_t j = 0; j < codes.size(); j++)
+    {
+      if (j)
+        items += ", ";
+      items += Quoted(codes[j]);
+    }
+    w("static const char* const s_codes_" + std::to_string(i) + "[] = {" + items + ", nullptr};");
+  }
+  w("");
 
-    w('};')
-    w(f'extern const size_t s_num_entries = {len(sorted_serials)};')
-    w('')
+  w("struct GameEntry {");
+  w("  const char* serial;");
+  w("  const char* const* trait_names;");
+  w("  const SettingPair* settings;");
+  w("  const char* const* controller_names;");
+  w("  const char* const* codes;");
+  w("  bool has_controllers;");
+  w("  bool libcrypt;");
+  w("};");
+  w("");
+  w("extern const GameEntry s_entries[] = {");
+  for (size_t i = 0; i < serials.size(); i++)
+  {
+    const ryml::ConstNodeRef e = entries[serials[i]];
+    const bool has_traits = !ListVals(e.find_child(ryml::to_csubstr("traits"))).empty();
+    const ryml::ConstNodeRef settings = e.find_child(ryml::to_csubstr("settings"));
+    const bool has_settings = settings.valid() && settings.has_children();
+    const ryml::ConstNodeRef controllers = e.find_child(ryml::to_csubstr("controllers"));
+    const bool has_ctrl = controllers.valid();
+    const bool has_codes = !ListVals(e.find_child(ryml::to_csubstr("codes"))).empty();
+    const ryml::ConstNodeRef lc = e.find_child(ryml::to_csubstr("libcrypt"));
+    const bool libcrypt = lc.valid() && (ToStr(lc.val()) == "true");
 
-    # --- Disc sets ---
-    w('// Disc set serial arrays (null-terminated)')
-    for i, ds in enumerate(discsets):
-        serials = ds.get('serials', [])
-        items = ', '.join(f'"{escape_c_string(s)}"' for s in serials)
-        w(f'static const char* const s_discset_serials_{i}[] = {{{items}, nullptr}};')
+    const std::string tr = has_traits ? ("s_traits_" + std::to_string(i)) : "nullptr";
+    const std::string se = has_settings ? ("s_settings_" + std::to_string(i)) : "nullptr";
+    const std::string co = has_ctrl ? ("s_controllers_" + std::to_string(i)) : "nullptr";
+    const std::string cd = has_codes ? ("s_codes_" + std::to_string(i)) : "nullptr";
 
-    w('')
-    w('struct DiscSet {')
-    w('  const char* title;')
-    w('  const char* sort_title;')
-    w('  const char* localized_title;')
-    w('  const char* save_title;')
-    w('  const char* const* serials;')
-    w('};')
-    w('')
-    w(f'extern const DiscSet s_disc_sets[] = {{')
+    w("  {" + Quoted(serials[i]) + ", " + tr + ", " + se + ", " + co + ", " + cd + ", " +
+      (has_ctrl ? "true" : "false") + ", " + (libcrypt ? "true" : "false") + "},");
+  }
+  w("};");
+  w("extern const size_t s_num_entries = " + std::to_string(serials.size()) + ";");
+  w("");
 
-    for i, ds in enumerate(discsets):
-        title = ds.get('name', '')
-        sort_title = ds.get('sortName', '')
-        localized_title = ds.get('localizedName', '')
-        save_title = ds.get('saveName', '')
+  std::vector<ryml::ConstNodeRef> dsets;
+  for (ryml::ConstNodeRef ds : droot.cchildren())
+    dsets.push_back(ds);
 
-        def str_or_null(s):
-            return f'"{escape_c_string(s)}"' if s else 'nullptr'
+  w("// Disc set serial arrays (null-terminated)");
+  for (size_t i = 0; i < dsets.size(); i++)
+  {
+    const std::vector<std::string> v = ListVals(dsets[i].find_child(ryml::to_csubstr("serials")));
+    std::string items;
+    for (size_t j = 0; j < v.size(); j++)
+    {
+      if (j)
+        items += ", ";
+      items += Quoted(v[j]);
+    }
+    w("static const char* const s_discset_serials_" + std::to_string(i) + "[] = {" + items + ", nullptr};");
+  }
+  w("");
+  w("struct DiscSet {");
+  w("  const char* title;");
+  w("  const char* sort_title;");
+  w("  const char* localized_title;");
+  w("  const char* save_title;");
+  w("  const char* const* serials;");
+  w("};");
+  w("");
+  w("extern const DiscSet s_disc_sets[] = {");
+  auto field = [&](const ryml::ConstNodeRef& ds, const char* k) -> std::string {
+    const ryml::ConstNodeRef n = ds.find_child(ryml::to_csubstr(k));
+    const std::string val = (n.valid() && n.has_val()) ? ToStr(n.val()) : std::string();
+    return val.empty() ? "nullptr" : Quoted(val);
+  };
+  for (size_t i = 0; i < dsets.size(); i++)
+  {
+    w("  {" + field(dsets[i], "name") + ", " + field(dsets[i], "sortName") + ", " +
+      field(dsets[i], "localizedName") + ", " + field(dsets[i], "saveName") + ", s_discset_serials_" +
+      std::to_string(i) + "},");
+  }
+  w("};");
+  w("extern const size_t s_num_disc_sets = " + std::to_string(dsets.size()) + ";");
+  w("");
+  w("} // namespace Generated");
+  w("} // namespace GameDatabase");
+  w("");
 
-        w(f'  {{{str_or_null(title)}, {str_or_null(sort_title)}, '
-          f'{str_or_null(localized_title)}, {str_or_null(save_title)}, '
-          f's_discset_serials_{i}}},')
+  std::ofstream out(argv[3], std::ios::binary);
+  out << o;
 
-    w('};')
-    w(f'extern const size_t s_num_disc_sets = {len(discsets)};')
-    w('')
-
-    w('} // namespace Generated')
-    w('} // namespace GameDatabase')
-    w('')
-
-    with open(out_path, 'w', encoding='utf-8') as f:
-        f.write('\n'.join(lines))
-
-    print(f"Generated {len(sorted_serials)} game entries and "
-          f"{len(discsets)} disc sets.", file=sys.stderr)
-
-
-if __name__ == '__main__':
-    main()
+  std::fprintf(stderr, "Generated %zu game entries and %zu disc sets.\n", serials.size(), dsets.size());
+  return 0;
+}
 PATCHEND
 mkdir -p 'cmake/lib/cmake/PNG'
 # Add: cmake/lib/cmake/PNG/PNGConfig.cmake
@@ -1824,20 +1983,7 @@ if(BUILD_LIBRETRO)
   target_sources(core PRIVATE hotkeys_stub.cpp game_database.cpp game_database.h)
   target_link_libraries(core PRIVATE xxhash rapidyaml cpuinfo::cpuinfo speex_resampler_headers)
 
-  # Generate compact C++ lookup table from game database YAML at build time.
-  find_package(Python3 REQUIRED COMPONENTS Interpreter)
-  set(GAMEDB_YAML "${CMAKE_SOURCE_DIR}/data/resources/gamedb.yaml")
-  set(DISCSETS_YAML "${CMAKE_SOURCE_DIR}/data/resources/discsets.yaml")
-  set(GENERATE_GAMEDB "${CMAKE_SOURCE_DIR}/cmake/generate_gamedb.py")
-  add_custom_command(
-    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated_gamedb.cpp"
-    COMMAND ${Python3_EXECUTABLE} "${GENERATE_GAMEDB}"
-      "${GAMEDB_YAML}" "${DISCSETS_YAML}"
-      "${CMAKE_CURRENT_BINARY_DIR}/generated_gamedb.cpp"
-    DEPENDS "${GAMEDB_YAML}" "${DISCSETS_YAML}" "${GENERATE_GAMEDB}"
-    COMMENT "Generating game database lookup table"
-  )
-  target_sources(core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated_gamedb.cpp")
+  include("${CMAKE_SOURCE_DIR}/cmake/GenerateGameDB.cmake")
 else()
   target_sources(core PRIVATE hotkeys.cpp)
 .
@@ -2587,7 +2733,7 @@ static bool ApplyGeneratedSetting(GameDatabase::Entry* entry, const char* key, c
   else if (std::strcmp(key, "gpuPGXPDepthThreshold") == 0)
     entry->gpu_pgxp_depth_threshold = std::strtof(value, nullptr);
   else if (std::strcmp(key, "gpuPGXPPreserveProjFP") == 0)
-    entry->gpu_pgxp_preserve_proj_fp = (std::strcmp(value, "true") == 0 || std::strcmp(value, "1") == 0);
+    entry->gpu_pgxp_preserve_proj_fp = (StringUtil::Strcasecmp(value, "true") == 0 || std::strcmp(value, "1") == 0);
   else if (std::strcmp(key, "cpuOverclockPercent") == 0)
     entry->cpu_overclock = static_cast<u8>(std::atoi(value));
   else
