@@ -5,7 +5,7 @@
 ###   docker run --rm -v "$PWD/dist:/work/dist:Z" goosestation-builder-linux
 ###
 ### Everything is built during `docker build`; `docker run` just copies artifacts out.
-### Rebuild when build-linux-deps.sh, goosify.sh, or UPSTREAM_COMMIT changes.
+### Rebuild when build-native-deps.sh, goosify.sh, or UPSTREAM_COMMIT changes.
 
 # syntax=docker/dockerfile:1.6
 FROM debian:trixie-slim@sha256:4ffb3a1511099754cddc70eb1b12e50ffdb67619aa0ab6c13fcd800a78ef7c7a AS builder
@@ -54,10 +54,10 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         file
 
 # --- Layer 2: Linux deps (cpuinfo) ---
-COPY build-linux-deps.sh /tmp/build-linux-deps.sh
-RUN BUILD_DIR=${LINUX_BUILD_DIR} bash /tmp/build-linux-deps.sh \
+COPY build-native-deps.sh /tmp/build-native-deps.sh
+RUN BUILD_DIR=${LINUX_BUILD_DIR} bash /tmp/build-native-deps.sh \
     && touch ${LINUX_DEPS_DIR}/.deps-ready \
-    && rm /tmp/build-linux-deps.sh
+    && rm /tmp/build-native-deps.sh
 
 # --- Layer 3: upstream source fetch + extract ---
 RUN mkdir -p /work/src \

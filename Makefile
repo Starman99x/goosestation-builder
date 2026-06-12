@@ -174,9 +174,9 @@ $(LINUX_UNSTRIPPED): prepare $(LINUX_DEPS_DIR)/.deps-ready
 	@echo "  $@"
 
 ifneq ($(filter $(CACHE_DIR)/%,$(LINUX_DEPS_DIR)),)
-$(LINUX_DEPS_DIR)/.deps-ready: $(ROOT)/build-linux-deps.sh
+$(LINUX_DEPS_DIR)/.deps-ready: $(ROOT)/build-native-deps.sh
 	@echo "==> Building Linux extras into $(LINUX_BUILD_DIR)..."
-	@BUILD_DIR=$(LINUX_BUILD_DIR) bash $(ROOT)/build-linux-deps.sh
+	@BUILD_DIR=$(LINUX_BUILD_DIR) bash $(ROOT)/build-native-deps.sh
 	@touch $@
 endif
 
@@ -215,9 +215,9 @@ $(FREEBSD_UNSTRIPPED): prepare $(FREEBSD_DEPS_DIR)/.deps-ready
 	@echo "  $@"
 
 ifneq ($(filter $(CACHE_DIR)/%,$(FREEBSD_DEPS_DIR)),)
-$(FREEBSD_DEPS_DIR)/.deps-ready: $(ROOT)/build-linux-deps.sh
+$(FREEBSD_DEPS_DIR)/.deps-ready: $(ROOT)/build-native-deps.sh
 	@echo "==> Building FreeBSD extras into $(FREEBSD_BUILD_DIR)..."
-	@BUILD_DIR=$(FREEBSD_BUILD_DIR) bash $(ROOT)/build-linux-deps.sh
+	@BUILD_DIR=$(FREEBSD_BUILD_DIR) bash $(ROOT)/build-native-deps.sh
 	@touch $@
 endif
 
