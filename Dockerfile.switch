@@ -41,6 +41,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         xz-utils \
         zstd \
         ed \
+        rsync \
         libshaderc-dev \
         libspirv-cross-c-shared-dev
 

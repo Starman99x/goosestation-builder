@@ -98,20 +98,25 @@ $(TARBALL):
 	@echo "==> Fetching upstream $(UPSTREAM_COMMIT)..."
 	@curl -fsSL $(UPSTREAM_URL) -o $@.tmp && mv $@.tmp $@
 
+# Re-patch whenever goosify.sh changes (stamp older than $(GOOSIFY)); a stale stamp must never mask an updated patch.
+# Goosify a throwaway staging tree, then rsync --checksum it into the persistent $(SRC_DIR): files whose
+# content changed get a fresh mtime, byte-identical files are skipped untouched. That gives the source tree
+# honest mtimes (tar restores archived ones, which run backwards and silently defeat CMake/make incrementals),
+# so a reverted patch rebuilds and an unchanged file does not. No build-dir wipe needed.
 $(SRC_DIR)/.goosified: $(GOOSIFY)
-	@if [ -f "$@" ]; then \
-		echo "(source already goosified, skipping fetch+patch)"; \
-	else \
-		rm -rf $(SRC_DIR); \
-		mkdir -p $(SRC_ROOT) $(CACHE_DIR); \
-		test -f "$(TARBALL)" || { echo "==> Fetching upstream $(UPSTREAM_COMMIT)..."; \
-			curl -fsSL $(UPSTREAM_URL) -o $(TARBALL).tmp && mv $(TARBALL).tmp $(TARBALL); }; \
-		echo "==> Extracting upstream from cached tarball..."; \
-		tar -xzf $(TARBALL) -C $(SRC_ROOT); \
-		echo "==> Goosifying..."; \
-		cp $(GOOSIFY) $(SRC_DIR)/goosify.sh; \
-		cd $(SRC_DIR) && bash ./goosify.sh; \
-	fi
+	@echo "==> Goosifying source (goosify.sh changed or first build)"
+	@mkdir -p $(SRC_DIR) $(CACHE_DIR)
+	@test -f "$(TARBALL)" || { echo "==> Fetching upstream $(UPSTREAM_COMMIT)..."; \
+		curl -fsSL $(UPSTREAM_URL) -o $(TARBALL).tmp && mv $(TARBALL).tmp $(TARBALL); }
+	@stage=$$(mktemp -d) && \
+		echo "==> Extracting upstream + applying goosify.sh in staging dir..." && \
+		tar -xzf $(TARBALL) -C $$stage && \
+		cp $(GOOSIFY) $$stage/duckstation-$(UPSTREAM_COMMIT)/goosify.sh && \
+		( cd $$stage/duckstation-$(UPSTREAM_COMMIT) && bash ./goosify.sh ) && \
+		echo "==> Syncing into $(SRC_DIR) (content-diff; changed files get fresh mtime)..." && \
+		rsync -rc --no-times --delete --exclude=.goosified \
+			$$stage/duckstation-$(UPSTREAM_COMMIT)/ $(SRC_DIR)/ && \
+		rm -rf $$stage
 	@touch $@
 
 LINUX_DIST_DIR := $(DIST_DIR)/linux-$(HOST_ARCH)
@@ -506,7 +511,6 @@ $(SWITCH_RA_NRO): $(SWITCH_LIB)
 
 clean:
 	rm -rf $(BUILD_ROOT) $(DIST_DIR)
-
 
 distclean: clean
 	rm -rf $(SRC_ROOT) $(CACHE_DIR)
