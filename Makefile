@@ -69,16 +69,16 @@ help:
 	@echo "  windows-unstripped  same, keep debug symbols (.unstripped.dll)"
 	@echo "  macos               build stripped libretro core for macOS (native, requires Homebrew deps)"
 	@echo "  macos-unstripped    same, keep debug symbols (.unstripped.dylib)"
-	@echo "  switch              build static libretro archive for Nintendo Switch (devkitA64)"
-	@echo "  switch-retroarch    build per-core RetroArch NRO with goosestation core baked in"
-	@echo "  all                 stripped linux + android + windows"
+	@echo "  switch-lib          build static libretro archive for Nintendo Switch (devkitA64)"
+	@echo "  switch              build per-core RetroArch NRO with goosestation core baked in"
+	@echo "  all                 stripped linux + linux-static + android + windows + switch (macOS is Mac-host-only)"
 	@echo "  clean               remove build and dist dirs (keep fetched source)"
 	@echo "  distclean           remove everything, including fetched source"
 	@echo ""
 	@echo "Pinned:"
 	@echo "  DuckStation upstream: $(UPSTREAM_COMMIT)"
 
-all: linux android windows
+all: linux linux-static android windows switch
 
 prepare: $(SRC_DIR)/.goosified
 	@mkdir -p "$(DIST_DIR)" "$(CACHE_DIR)"
@@ -414,7 +414,7 @@ DEVKITPRO ?= /opt/devkitpro
 export DEVKITPRO
 SHADER_HEADERS ?= $(if $(wildcard /opt/shader-headers),/opt/shader-headers,$(DEVKITPRO)/shader-headers)
 
-switch: $(SWITCH_LIB)
+switch-lib: $(SWITCH_LIB)
 
 $(SWITCH_LIB): prepare
 	@test -f $(DEVKITPRO)/cmake/Switch.cmake || { echo "ERROR: $(DEVKITPRO)/cmake/Switch.cmake not found — install devkitPro or run inside the Docker image"; exit 1; }
@@ -457,11 +457,11 @@ RETROARCH_DIR    ?= $(CACHE_DIR)/RetroArch
 RETROARCH_PATCHES := $(ROOT)/patches/retroarch
 SWITCH_RA_NRO    := $(SWITCH_DIST_DIR)/goosestation_libretro_libnx.nro
 
-# Patched libuam. switch-retroarch points Makefile.libnx at it via a
+# Patched libuam. switch points Makefile.libnx at it via a
 # LIBDIRS prepend below, so the patched libuam/uam.h win over the toolchain copy.
 # Each build path provisions it explicitly (host: update-build.sh runs switch-uam
-# before switch-retroarch; docker: Dockerfile.switch runs build-switch-uam.sh),
-# so it is NOT a prereq of the shared switch-retroarch target.
+# before switch; docker: Dockerfile.switch runs build-switch-uam.sh),
+# so it is NOT a prereq of the shared switch target.
 # Override SWITCH_UAM_PREFIX to relocate (Dockerfile passes a fixed container dir).
 SWITCH_UAM_PREFIX ?= $(CACHE_DIR)/switch-uam
 SWITCH_UAM_STAMP := $(CACHE_DIR)/switch-uam.stamp
@@ -472,7 +472,7 @@ $(SWITCH_UAM_STAMP): $(ROOT)/build-switch-uam.sh $(ROOT)/uam_redef.sh $(ROOT)/ua
 
 switch-uam: $(SWITCH_UAM_STAMP)
 
-switch-retroarch: $(SWITCH_RA_NRO)
+switch: $(SWITCH_RA_NRO)
 
 $(SWITCH_RA_NRO): $(SWITCH_LIB)
 	@test -f $(DEVKITPRO)/cmake/Switch.cmake || { echo "ERROR: $(DEVKITPRO)/cmake/Switch.cmake not found — install devkitPro or run inside the Docker image"; exit 1; }
@@ -579,4 +579,4 @@ docker-switch: docker-switch-image
 	@mkdir -p $(DIST_DIR)
 	@$(DOCKER_RUN_SWITCH)
 
-docker-all: docker-linux docker-android docker-windows docker-switch
+docker-all: docker-linux docker-linux-static docker-android docker-windows docker-switch
