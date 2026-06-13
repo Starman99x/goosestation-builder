@@ -3401,6 +3401,30 @@ ed -s 'src/core/system.cpp' <<'PATCHEND'
   if (!g_settings.gpu_widescreen_hack || gte_ar == DisplayAspectRatio::PAR1_1() ||
       gte_ar == DisplayAspectRatio::Stretch())
 .
+5859,5861d
+5858a
+        ret = get_filename_card_path();
+.
+5843,5845d
+5842a
+        ret = get_filename_card_path();
+.
+5836a
+  // Per-game key missing (gamedb miss): use the game filename, not the shared card.
+  const auto get_filename_card_path = [slot, &message_key]() -> std::string {
+    const std::string_view file_title(Path::GetFileTitle(s_state.running_game_path));
+    if (file_title.empty())
+    {
+      Host::AddIconOSDMessage(OSDMessageType::Info, message_key, ICON_PF_MEMORY_CARD, get_message_title(slot),
+                              get_shared_card_message());
+      return g_settings.GetSharedMemoryCardPath(slot);
+    }
+
+    Host::RemoveKeyedOSDMessage(message_key);
+    return g_settings.GetGameMemoryCardPath(Path::SanitizeFileName(file_title), slot);
+  };
+
+.
 5628a
 #endif
 .
@@ -16092,6 +16116,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
     {"display", "Display", "Aspect ratio, cropping, and display adjustments."},
     {"audio", "Audio", "Audio output settings."},
     {"input", "Input", "Controller type selection and per-controller settings."},
+    {"memory_cards", "Memory Cards", "Memory card type per slot and per-game vs shared card behavior."},
     {"cdrom", "CD-ROM", "CD-ROM emulation behavior and speed settings."},
     {"texture_replacements", "Texture Replacements", "Texture replacement, dumping, and caching."},
     {"hacks", "Hacks", "Emulation timing hacks and compatibility tweaks."},
@@ -16583,21 +16608,21 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
     {
       "goosestation_memory_card_1_type", "Memory Card 1 Type", "Card 1 Type",
       "Type of memory card in slot 1.",
-      nullptr, "input",
+      nullptr, "memory_cards",
       {{"PerGameTitle", "Per-Game (Title)"}, {"PerGame", "Per-Game (Serial)"}, {"PerGameFileTitle", "Per-Game (File Title)"}, {"Shared", "Shared"}, {"NonPersistent", "Non-Persistent"}, {"None", "None"}, {nullptr, nullptr}},
       "PerGameTitle"
     },
     {
       "goosestation_memory_card_2_type", "Memory Card 2 Type", "Card 2 Type",
       "Type of memory card in slot 2.",
-      nullptr, "input",
+      nullptr, "memory_cards",
       {{"None", "None"}, {"PerGameTitle", "Per-Game (Title)"}, {"PerGame", "Per-Game (Serial)"}, {"PerGameFileTitle", "Per-Game (File Title)"}, {"Shared", "Shared"}, {"NonPersistent", "Non-Persistent"}, {nullptr, nullptr}},
       "None"
     },
     {
       "goosestation_memory_card_use_playlist_title", "Use Playlist Title for Memory Cards", "Playlist Title",
       "When playing a multi-disc game and using per-game (title) memory cards, a single memory card will be used for all discs. If disabled, a separate card will be used for each disc.",
-      nullptr, "input",
+      nullptr, "memory_cards",
       {{"true", "Enabled"}, {"false", "Disabled"}, {nullptr, nullptr}},
       "true"
     },
