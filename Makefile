@@ -1,11 +1,11 @@
 # GooseStation libretro core builder.
 #
 
-UPSTREAM_COMMIT := e8938f06347e4837c32ef4c71c21cbd43245f244
+ROOT := $(abspath .)
+
+UPSTREAM_COMMIT := $(shell cat $(ROOT)/UPSTREAM_COMMIT)
 
 UPSTREAM_URL := https://github.com/stenzek/duckstation/archive/$(UPSTREAM_COMMIT).tar.gz
-
-ROOT := $(abspath .)
 GOOSIFY := $(ROOT)/goosify.sh
 CACHE_DIR := $(ROOT)/.cache
 TARBALL := $(CACHE_DIR)/duckstation-$(UPSTREAM_COMMIT).tar.gz
@@ -538,25 +538,20 @@ DOCKER_RUN_SWITCH := docker run --rm $(DOCKER_MOUNT_DIST) $(DOCKER_SWITCH_IMAGE)
 .PHONY: docker-linux docker-linux-static docker-android docker-windows docker-switch docker-all
 
 docker-linux-image:
-	docker build -t $(DOCKER_LINUX_IMAGE) -f $(DOCKER_LINUX_DOCKERFILE) \
-		--build-arg UPSTREAM_COMMIT=$(UPSTREAM_COMMIT) .
+	docker build -t $(DOCKER_LINUX_IMAGE) -f $(DOCKER_LINUX_DOCKERFILE) .
 
 docker-linux-static-image:
-	docker build -t $(DOCKER_LINUX_STATIC_IMAGE) -f $(DOCKER_LINUX_STATIC_DOCKERFILE) \
-		--build-arg UPSTREAM_COMMIT=$(UPSTREAM_COMMIT) .
+	docker build -t $(DOCKER_LINUX_STATIC_IMAGE) -f $(DOCKER_LINUX_STATIC_DOCKERFILE) .
 
 docker-windows-image:
-	docker build -t $(DOCKER_WINDOWS_IMAGE) -f $(DOCKER_WINDOWS_DOCKERFILE) \
-		--build-arg UPSTREAM_COMMIT=$(UPSTREAM_COMMIT) .
+	docker build -t $(DOCKER_WINDOWS_IMAGE) -f $(DOCKER_WINDOWS_DOCKERFILE) .
 
 docker-android-image:
 	docker build -t $(DOCKER_ANDROID_IMAGE) -f $(DOCKER_ANDROID_DOCKERFILE) \
-		--build-arg UPSTREAM_COMMIT=$(UPSTREAM_COMMIT) \
 		--build-arg ANDROID_NDK_VERSION=$(ANDROID_NDK_VERSION) .
 
 docker-switch-image:
 	docker build -t $(DOCKER_SWITCH_IMAGE) -f $(DOCKER_SWITCH_DOCKERFILE) \
-		--build-arg UPSTREAM_COMMIT=$(UPSTREAM_COMMIT) \
 		--build-arg RETROARCH_BRANCH=$(RETROARCH_BRANCH) .
 
 docker-linux: docker-linux-image

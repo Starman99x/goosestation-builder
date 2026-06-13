@@ -3,9 +3,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-UPSTREAM_COMMIT="$(sed -n 's/^UPSTREAM_COMMIT := //p' "${SCRIPT_DIR}/Makefile")"
+UPSTREAM_COMMIT="$(cat "${SCRIPT_DIR}/UPSTREAM_COMMIT")"
 if [ -z "$UPSTREAM_COMMIT" ]; then
-    echo "ERROR: could not read UPSTREAM_COMMIT from ${SCRIPT_DIR}/Makefile" >&2
+    echo "ERROR: could not read UPSTREAM_COMMIT from ${SCRIPT_DIR}/UPSTREAM_COMMIT" >&2
     exit 1
 fi
 UPSTREAM_URL="https://github.com/stenzek/duckstation/archive/${UPSTREAM_COMMIT}.tar.gz"
