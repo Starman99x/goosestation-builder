@@ -917,6 +917,14 @@ ed -s 'src/common/file_system.cpp' <<'PATCHEND'
 #elif defined(__SWITCH__)
   return {};
 .
+2912a
+#ifdef __SWITCH__
+  // Horizon's rename() won't overwrite an existing target, so remove it first.
+  if (FileExists(new_path))
+    DeleteFile(new_path);
+#endif
+
+.
 2511d
 2510a
 #elif (!defined(__ANDROID__) || defined(__LIBRETRO__))
