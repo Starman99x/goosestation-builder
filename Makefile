@@ -4,6 +4,7 @@
 ROOT := $(abspath .)
 
 UPSTREAM_COMMIT := $(shell cat $(ROOT)/UPSTREAM_COMMIT)
+GOOSE_UPSTREAM_ID := $(shell cut -c1-7 $(ROOT)/UPSTREAM_COMMIT)
 
 UPSTREAM_URL := https://github.com/stenzek/duckstation/archive/$(UPSTREAM_COMMIT).tar.gz
 GOOSIFY := $(ROOT)/goosify.sh
@@ -52,7 +53,7 @@ JOBS ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 define install_info
 v=$$(sed -n 's/^#define GOOSESTATION_VERSION "\([^"]*\)".*/\1/p' $(SRC_DIR)/src/goosestation-libretro/version.h); \
 test -n "$$v" || { echo "ERROR: could not extract GOOSESTATION_VERSION from version.h"; exit 1; }; \
-sed "s/^display_version = .*/display_version = \"$$v\"/" $(ROOT)/goosestation_libretro.info > $(1)
+sed "s/^display_version = .*/display_version = \"$$v+$(GOOSE_UPSTREAM_ID)\"/" $(ROOT)/goosestation_libretro.info > $(1)
 endef
 
 .PHONY: all linux linux-unstripped linux-static linux-static-unstripped android android-unstripped windows windows-unstripped macos macos-unstripped switch switch-retroarch clean distclean prepare help
@@ -150,6 +151,7 @@ $(LINUX_UNSTRIPPED): prepare $(LINUX_DEPS_DIR)/.deps-ready
 		$(CMAKE) -S $(SRC_DIR) -B $(BUILD_ROOT)/linux \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DBUILD_LIBRETRO=ON \
+		-DGOOSE_UPSTREAM_ID=$(GOOSE_UPSTREAM_ID) \
 		-DBUILD_REGTEST=OFF \
 		-DBUILD_TESTS=OFF \
 		-DENABLE_OPENGL=ON \
@@ -191,6 +193,7 @@ $(LINUX_STATIC_UNSTRIPPED): prepare $(LINUX_STATIC_DEPS_DIR)/.deps-ready
 		$(CMAKE) -S $(SRC_DIR) -B $(BUILD_ROOT)/linux-static \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DBUILD_LIBRETRO=ON \
+		-DGOOSE_UPSTREAM_ID=$(GOOSE_UPSTREAM_ID) \
 		-DBUILD_REGTEST=OFF \
 		-DBUILD_TESTS=OFF \
 		-DENABLE_OPENGL=ON \
@@ -236,6 +239,7 @@ $(ANDROID_UNSTRIPPED): prepare $(ANDROID_DEPS_DIR)/.deps-ready $(ANDROID_NDK)/.n
 		-DANDROID_PLATFORM=$(ANDROID_PLATFORM) \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DBUILD_LIBRETRO=ON \
+		-DGOOSE_UPSTREAM_ID=$(GOOSE_UPSTREAM_ID) \
 		-DBUILD_REGTEST=OFF \
 		-DBUILD_TESTS=OFF \
 		-DENABLE_OPENGL=ON \
@@ -323,6 +327,7 @@ $(WINDOWS_UNSTRIPPED): prepare $(MINGW_DEPS_DIR)/.deps-ready
 		-DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld" \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DBUILD_LIBRETRO=ON \
+		-DGOOSE_UPSTREAM_ID=$(GOOSE_UPSTREAM_ID) \
 		-DBUILD_REGTEST=OFF \
 		-DBUILD_TESTS=OFF \
 		-DENABLE_OPENGL=ON \
@@ -377,6 +382,7 @@ $(MACOS_UNSTRIPPED): prepare $(MACOS_DEPS_DIR)/.deps-ready
 	@$(CMAKE) -S $(SRC_DIR) -B $(BUILD_ROOT)/macos \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DBUILD_LIBRETRO=ON \
+		-DGOOSE_UPSTREAM_ID=$(GOOSE_UPSTREAM_ID) \
 		-DBUILD_REGTEST=OFF \
 		-DBUILD_TESTS=OFF \
 		-DENABLE_OPENGL=ON \
@@ -424,6 +430,7 @@ $(SWITCH_LIB): prepare
 		-DCMAKE_TOOLCHAIN_FILE=$(DEVKITPRO)/cmake/Switch.cmake \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DBUILD_LIBRETRO=ON \
+		-DGOOSE_UPSTREAM_ID=$(GOOSE_UPSTREAM_ID) \
 		-DBUILD_REGTEST=OFF \
 		-DBUILD_TESTS=OFF \
 		-DENABLE_OPENGL=ON \

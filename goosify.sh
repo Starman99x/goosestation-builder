@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Patch: e8938f06347e4837c32ef4c71c21cbd43245f244 → GooseStation 0.6.3
+# Patch: 7d1996827022cc557cc26539c071dd3a54e1809b → GooseStation 0.6.3 WORKING
 # M = smart ed (indent→s, del→d, add→a), A = copy file, D = rm
 set -e
 echo 'GOOSIFYING...'
@@ -49,24 +49,20 @@ if(LINUX OR BSD OR ANDROID)
   include(CheckPIESupported)
   check_pie_supported()
   set(CMAKE_POSITION_INDEPENDENT_CODE TRUE)
+  set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-z,now,-z,relro")
 endif()
 
-# Force debug symbols for Linux builds.
 add_debug_symbol_flag(CMAKE_C_FLAGS_RELEASE)
 add_debug_symbol_flag(CMAKE_CXX_FLAGS_RELEASE)
 
-# Warning disables.
 if(COMPILER_CLANG OR COMPILER_CLANG_CL OR COMPILER_GCC)
   include(CheckCXXFlag)
   check_cxx_flag(-Wall COMPILER_SUPPORTS_WALL)
   check_cxx_flag(-Wno-invalid-offsetof COMPILER_SUPPORTS_OFFSETOF)
 endif()
 
-# We don't need exceptions, disable them to save a bit of code size.
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti")
 
-# Rewrite paths in macros to be relative to the source directory.
-# Helpful for reproducible builds.
 if("${CMAKE_BUILD_TYPE}" STREQUAL "Release" AND NOT CMAKE_GENERATOR MATCHES "Xcode" AND
    (COMPILER_CLANG OR COMPILER_CLANG_CL OR COMPILER_GCC))
   file(RELATIVE_PATH source_dir_remap "${CMAKE_BINARY_DIR}" "${CMAKE_SOURCE_DIR}")
@@ -87,7 +83,7 @@ add_subdirectory(src)
 PATCHEND
 # Modify: CMakeModules/DuckStationBuildSummary.cmake
 ed -s 'CMakeModules/DuckStationBuildSummary.cmake' <<'PATCHEND'
-32,49d
+33,50d
 wq
 PATCHEND
 # Modify: CMakeModules/DuckStationUtils.cmake
@@ -1624,74 +1620,70 @@ wq
 PATCHEND
 # Modify: src/core/CMakeLists.txt
 ed -s 'src/core/CMakeLists.txt' <<'PATCHEND'
-162s/^/  /
-188s/^/  /
-218,225d
-188a
+163s/^/  /
+189s/^/  /
+219,226d
+189a
   else()
     target_compile_definitions(core PUBLIC "ENABLE_RECOMPILER=1" "ENABLE_MMAP_FASTMEM=1")
   endif()
 .
-187a
+188a
   if(SWITCH)
 .
-162a
+163a
 endif()
 .
-161a
+162a
 if(BUILD_LIBRETRO)
   target_sources(core PRIVATE hotkeys_stub.cpp game_database.cpp game_database.h)
   target_link_libraries(core PRIVATE xxhash rapidyaml cpuinfo::cpuinfo speex_resampler_headers)
 else()
   target_sources(core PRIVATE hotkeys.cpp)
 .
-160a
+161a
 target_include_directories(core PRIVATE "${PROJECT_SOURCE_DIR}/dep/imgui/include")
 .
-132,133d
-124,125d
-116,117d
-105,106d
-91,92d
-89d
-51,64d
+133,134d
+125,126d
+117,118d
+106,107d
+92,93d
+90d
+52,65d
 8,10d
 wq
 PATCHEND
 # Modify: src/core/achievements.h
 ed -s 'src/core/achievements.h' <<'PATCHEND'
-160s/Current//
-163s/Current//
-179s/IconURL/BadgePath/
-226a
+154s/Current//
+157s/Current//
+173s/IconURL/BadgePath/
+220a
 #endif // !__LIBRETRO__
 .
-200d
-185,186d
-184a
+194d
+179,180d
+178a
 /// Returns the path to the local cache for the specified badge name.
 std::string GetGameBadgePath(std::string_view badge_name);
 .
-175d
-174a
+169d
+168a
 const char* GetLoggedInUserName();
 .
-171,173d
-156d
-155a
+165,167d
+150d
+149a
 const std::string& GetGameIconURL();
 
 /// Returns the path for the current icon of the game
 const std::string& GetGameIconPath();
 .
-105a
-
+100a
 /// Returns true if idle updates are necessary (e.g. outstanding requests).
 bool NeedsIdleUpdate();
-.
-78d
-77a
-bool Initialize();
+
 .
 4a
 
@@ -1721,6 +1713,7 @@ namespace Achievements {
 
 inline bool IsHardcoreModeActive() { return false; }
 inline bool IsActive() { return false; }
+inline void ProcessStartup() {}
 inline void Initialize() {}
 inline void Shutdown() {}
 inline void IdleUpdate() {}
@@ -1761,7 +1754,7 @@ inline void OnAchievementsHardcoreModeChanged(bool enabled) {}
 PATCHEND
 # Modify: src/core/analog_controller.cpp
 ed -s 'src/core/analog_controller.cpp' <<'PATCHEND'
-379a
+371a
     if (s_vibration_callback)
       s_vibration_callback(m_index, motor, hvalue);
 .
@@ -1831,12 +1824,12 @@ wq
 PATCHEND
 # Modify: src/core/cdrom.cpp
 ed -s 'src/core/cdrom.cpp' <<'PATCHEND'
-1032s/FullscreenUI::LoadingScreen//
-4359a
+1085s/FullscreenUI::LoadingScreen//
+4449a
 
 #endif
 .
-4091a
+4157a
 #ifdef __LIBRETRO__
   return;
 #else
@@ -1989,30 +1982,30 @@ wq
 PATCHEND
 # Modify: src/core/core.cpp
 ed -s 'src/core/core.cpp' <<'PATCHEND'
-766d
-765a
+772d
+771a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-712d
-711a
+718d
+717a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-338a
+339a
 #endif
 .
-337a
+338a
 #ifndef __LIBRETRO__
 .
-250d
-249a
+251d
+250a
 #if !defined(__ANDROID__) || defined(__LIBRETRO__)
 .
-132d
-131a
+133d
+132a
 #if !defined(__ANDROID__) || defined(__LIBRETRO__)
 .
-47d
-46a
+48d
+47a
 #include <shlobj.h>
 .
 wq
@@ -2817,12 +2810,12 @@ wq
 PATCHEND
 # Modify: src/core/gpu_hw_shadergen.cpp
 ed -s 'src/core/gpu_hw_shadergen.cpp' <<'PATCHEND'
-3148d
-3147a
+3200d
+3199a
   #if API_OPENGL || API_OPENGL_ES || API_VULKAN || API_DEKO3D
 .
-2697,2699d
-2696a
+2749,2751d
+2748a
 )";
 #ifdef __LIBRETRO__
   ss << "  uint2 icoords = uint2(uint(v_pos.x) + u_skip_x, uint(v_pos.y) * u_line_skip);\n";
@@ -2832,10 +2825,10 @@ ed -s 'src/core/gpu_hw_shadergen.cpp' <<'PATCHEND'
 #endif
   ss << R"(  int2 wrapped_coords = int2((icoords + u_vram_offset) % VRAM_SIZE);
 .
-2639a
+2691a
 #endif
 .
-2638a
+2690a
 #ifdef __LIBRETRO__
   DeclareUniformBuffer(ss, {"uint2 u_vram_offset", "uint u_skip_x", "uint u_line_skip"}, true);
 #else
@@ -2892,11 +2885,11 @@ wq
 PATCHEND
 # Modify: src/core/gte.cpp
 ed -s 'src/core/gte.cpp' <<'PATCHEND'
-1796a
+1810a
 #endif
 }
 .
-1662a
+1676a
 #ifdef __LIBRETRO__
   return;
 #else
@@ -3295,10 +3288,10 @@ inline bool Load(const std::string&, Error*) { return false; }
 PATCHEND
 # Modify: src/core/settings.cpp
 ed -s 'src/core/settings.cpp' <<'PATCHEND'
-2925a
+2935a
 #endif
 .
-2905a
+2915a
 #ifdef __LIBRETRO__
   // In libretro mode the frontend owns screenshots, save states, shaders, and
   // cheats. Only create dirs the core actually writes to at runtime.
@@ -3306,31 +3299,31 @@ ed -s 'src/core/settings.cpp' <<'PATCHEND'
   EnsureFolderExists(Cache);    // compiled shader/texture cache
 #else
 .
-1670a
+1680a
 #endif
 
 #ifdef __SWITCH__
     case RenderAPI::Deko3D:
       return GPURenderer::HardwareDeko3D;
 .
-1637a
+1647a
 #ifdef __SWITCH__
     case GPURenderer::HardwareDeko3D:
       return RenderAPI::Deko3D;
 #endif
 .
-1586a
+1596a
 #endif
 #ifdef __SWITCH__
   TRANSLATE_DISAMBIG_NOOP("Settings", "Deko3D", "GPURenderer"),
 .
-1570a
+1580a
 #ifdef __SWITCH__
   "Deko3D",
 #endif
 .
-637d
-636a
+635d
+634a
 #if defined(__ANDROID__) && !defined(__LIBRETRO__)
 .
 156d
@@ -3991,6 +3984,13 @@ target_include_directories(goosestation_libretro PRIVATE
 target_link_libraries(goosestation_libretro PRIVATE core common scmversion glad)
 target_compile_definitions(goosestation_libretro PRIVATE "__LIBRETRO__=1")
 
+# Upstream short SHA, stamped into library_version (main.cpp).
+# Builders/packagers pass -DGOOSE_UPSTREAM_ID=<short-sha> from their upstream
+# pin; left unset, version.h falls back to "dev".
+if(GOOSE_UPSTREAM_ID)
+  target_compile_definitions(goosestation_libretro PRIVATE "GOOSE_UPSTREAM_ID=\"${GOOSE_UPSTREAM_ID}\"")
+endif()
+
 # Embed the compressed game database. GameDatabase loads gamedb.yaml and
 # discsets.yaml through Host::ReadResourceFile; main.cpp serves these from the
 # embedded blobs so the core stays a self-contained binary.
@@ -4041,7 +4041,6 @@ if(WIN32 AND NOT MSVC)
     "LINKER:-Bstatic,--whole-archive,-lwinpthread,--no-whole-archive,-Bdynamic"
   )
 endif()
-
 PATCHEND
 mkdir -p 'src/goosestation-libretro'
 # Add: src/goosestation-libretro/libretro.h
@@ -17861,7 +17860,7 @@ RETRO_API void retro_get_system_info(struct retro_system_info* info)
 {
   std::memset(info, 0, sizeof(*info));
   info->library_name = "GooseStation";
-  info->library_version = GOOSESTATION_VERSION " (" __DATE__ " " __TIME__ ")";
+  info->library_version = GOOSESTATION_VERSION "+" GOOSE_UPSTREAM_ID " (" __DATE__ " " __TIME__ ")";
   info->valid_extensions = "cue|bin|img|mdf|chd|pbp|iso|m3u|exe|psf|psxexe";
   info->need_fullpath = true;
   info->block_extract = true;
@@ -18359,6 +18358,12 @@ cat > 'src/goosestation-libretro/version.h' <<'PATCHEND'
 #pragma once
 
 #define GOOSESTATION_VERSION "0.6.3"
+
+// Short SHA of the upstream DuckStation commit this core was built against.
+// Injected at build time (-DGOOSE_UPSTREAM_ID); "dev" when built without it.
+#ifndef GOOSE_UPSTREAM_ID
+#define GOOSE_UPSTREAM_ID "dev"
+#endif
 PATCHEND
 # Modify: src/util/CMakeLists.txt
 ed -s 'src/util/CMakeLists.txt' <<'PATCHEND'
