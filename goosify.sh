@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Patch: e8938f06347e4837c32ef4c71c21cbd43245f244 → GooseStation 0.6.2
+# Patch: e8938f06347e4837c32ef4c71c21cbd43245f244 → GooseStation 0.6.3
 # M = smart ed (indent→s, del→d, add→a), A = copy file, D = rm
 set -e
 echo 'GOOSIFYING...'
@@ -18358,7 +18358,7 @@ mkdir -p 'src/goosestation-libretro'
 cat > 'src/goosestation-libretro/version.h' <<'PATCHEND'
 #pragma once
 
-#define GOOSESTATION_VERSION "0.6.2"
+#define GOOSESTATION_VERSION "0.6.3"
 PATCHEND
 # Modify: src/util/CMakeLists.txt
 ed -s 'src/util/CMakeLists.txt' <<'PATCHEND'
