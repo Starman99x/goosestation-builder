@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Patch: e8938f06347e4837c32ef4c71c21cbd43245f244 → GooseStation 0.6.2 WORKING
+# Patch: e8938f06347e4837c32ef4c71c21cbd43245f244 → GooseStation 0.6.2
 # M = smart ed (indent→s, del→d, add→a), A = copy file, D = rm
 set -e
 echo 'GOOSIFYING...'
@@ -12859,7 +12859,16 @@ static u32 s_last_geometry_height = 0;
 
 static float s_last_aspect_ratio = 4.0f / 3.0f;
 static double s_last_fps = 0.0;
-static bool s_fmv_zoom_16_9 = false;
+// FMV (24-bit) aspect handling. Fit4_3 reports 4:3 and lets the frontend scale it to
+// fit without distortion; Zoom16_9 crops top/bottom to strip baked-in letterbox bars of
+// 16:9 content stored in a 4:3 frame and reports 16:9.
+enum class FMVMode : u8
+{
+  Off,
+  Fit4_3,
+  Zoom16_9
+};
+static FMVMode s_fmv_mode = FMVMode::Off;
 
 #ifdef ENABLE_VULKAN
 // Vulkan HW rendering state
@@ -12999,32 +13008,29 @@ static bool PerformDeferredBoot()
 }
 
 // Computes the AR to report to RetroArch for a content buffer of
-// content_w × content_h pixels. Delegates to upstream's ComputePixelAspectRatio()
-// which handles crop mode correction, display_aspect_ratio, and
-// force-4:3-for-24bit internally. The content AR is then content_w/content_h * PAR.
+// content_w × content_h pixels. For 24-bit content (FMVs) an active FMV mode overrides
+// the Display AR and widescreen hack: Fit (4:3) reports 4:3 (frontend scales it to fit),
+// Zoom 16:9 reports 16:9 (GetFMVCrop strips the baked top/bottom bars). Otherwise it
+// delegates to upstream's ComputePixelAspectRatio() and FMVs follow the 3D picture.
 static float GetDisplayAspectRatioFloat(u32 content_w, u32 content_h)
 {
-  if (g_settings.gpu_widescreen_hack && g_settings.display_aspect_ratio == DisplayAspectRatio::Auto())
-    return 16.0f / 9.0f;
+  if (g_settings.display_force_4_3_for_24bit && GPU::IsDisplayAreaColorDepth24())
+    return (LibretroHost::s_fmv_mode == LibretroHost::FMVMode::Zoom16_9) ? (16.0f / 9.0f) : (4.0f / 3.0f);
 
-  // FMV zoom: content already cropped to 16:9 by GetFMVCrop.
-  if (LibretroHost::s_fmv_zoom_16_9 && GPU::IsDisplayAreaColorDepth24())
+  if (g_settings.gpu_widescreen_hack && g_settings.display_aspect_ratio == DisplayAspectRatio::Auto())
     return 16.0f / 9.0f;
 
   const float par = GPU::ComputePixelAspectRatio();
   return static_cast<float>(content_w) / static_cast<float>(content_h) * par;
 }
 
-// Returns vertical crop (top, bottom) in pixels when FMV zoom is active.
-// Assumes 16:9 content letterboxed in a 4:3 frame.
+// Vertical crop (top, bottom) in pixels for Zoom 16:9, which assumes 16:9 content
+// letterboxed in a 4:3 frame and trims the baked bars. Zero in every other mode.
 static std::pair<u32, u32> GetFMVCrop(u32 width, u32 height)
 {
-  if (!LibretroHost::s_fmv_zoom_16_9 || !GPU::IsDisplayAreaColorDepth24())
+  if (LibretroHost::s_fmv_mode != LibretroHost::FMVMode::Zoom16_9 || !GPU::IsDisplayAreaColorDepth24())
     return {0, 0};
 
-  // Content height if 16:9: width * 9 / 16
-  // Frame is 4:3: width * 3 / 4
-  // Bar = (frame_h - content_h) / 2
   const u32 content_h = (width * 9 + 8) / 16;
   if (content_h >= height)
     return {0, 0};
@@ -14432,9 +14438,13 @@ void LibretroHost::UpdateVariables(bool force)
 
   if (GetVariable("goosestation_display_force_4_3_for_24bit", &value))
   {
-    si.SetBoolValue("Display", "Force4_3For24Bit",
-                    std::strcmp(value, "true") == 0 || std::strcmp(value, "zoom_16_9") == 0);
-    LibretroHost::s_fmv_zoom_16_9 = (std::strcmp(value, "zoom_16_9") == 0);
+    FMVMode mode = FMVMode::Off;
+    if (std::strcmp(value, "zoom_16_9") == 0)
+      mode = FMVMode::Zoom16_9;
+    else if (std::strcmp(value, "true") == 0)
+      mode = FMVMode::Fit4_3;
+    LibretroHost::s_fmv_mode = mode;
+    si.SetBoolValue("Display", "Force4_3For24Bit", mode != FMVMode::Off);
   }
 
   if (GetVariable("goosestation_display_rotation", &value))
@@ -16523,9 +16533,9 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
     },
     {
       "goosestation_display_force_4_3_for_24bit", "FMV Aspect Ratio (24-Bit)", "FMV Aspect",
-      "Switches back to 4:3 display aspect ratio when displaying 24-bit content, usually FMVs. 'Zoom 16:9' crops letterbox bars by assuming 16:9 content in a 4:3 frame.",
+      "Controls the aspect ratio of 24-bit content, usually FMVs. 'Default' follows the display aspect ratio. 'Fit (4:3)' shows the 4:3 frame scaled to fit without distortion. 'Fit (16:9 crop)' crops the baked-in letterbox bars of 16:9 content stored in a 4:3 frame (e.g. RE2, WipEout XL) and presents it as 16:9.",
       nullptr, "display",
-      {{"false", "Disabled"}, {"true", "Force 4:3"}, {"zoom_16_9", "Zoom 16:9"}, {nullptr, nullptr}},
+      {{"false", "Default"}, {"true", "Fit (4:3)"}, {"zoom_16_9", "Fit (16:9 crop)"}, {nullptr, nullptr}},
       "false"
     },
     {
