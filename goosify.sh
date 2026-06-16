@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Patch: 7d1996827022cc557cc26539c071dd3a54e1809b → GooseStation 0.6.3 WORKING
+# Patch: 7d1996827022cc557cc26539c071dd3a54e1809b → GooseStation 0.6.4 WORKING
 # M = smart ed (indent→s, del→d, add→a), A = copy file, D = rm
 set -e
 echo 'GOOSIFYING...'
@@ -17948,17 +17948,11 @@ RETRO_API void retro_run(void)
   if (!LibretroHost::s_game_loaded || !System::IsValid())
     return;
 
-  LibretroHost::UpdateVariables();
-  LibretroHost::UpdateControllers();
-
-  LibretroHost::s_frame_done = false;
-  LibretroHost::s_shutdown_requested = false;
-
-  if (System::IsPaused())
-    System::PauseSystem(false);
-
   // Invalidate cached GL state and sync to zeros (RetroArch clobbers state between frames).
   // Skip for Deko3D — there's no GL context to operate on.
+  // Must run before UpdateVariables(): a settings change there can trigger GPU work (e.g. an MSAA
+  // reconfigure's VRAM readback), which would otherwise execute with stale cached state and the
+  // RetroArch-clobbered GL state from the previous frame.
   if (LibretroHost::s_hw_render_enabled && g_gpu_device
       && g_gpu_device->GetRenderAPI() != RenderAPI::Deko3D
 #ifdef ENABLE_VULKAN
@@ -17980,6 +17974,15 @@ RETRO_API void retro_run(void)
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
   }
+
+  LibretroHost::UpdateVariables();
+  LibretroHost::UpdateControllers();
+
+  LibretroHost::s_frame_done = false;
+  LibretroHost::s_shutdown_requested = false;
+
+  if (System::IsPaused())
+    System::PauseSystem(false);
 
   System::Execute();
   const bool display_disabled_after = GPU::IsDisplayDisabled();
@@ -18357,7 +18360,7 @@ mkdir -p 'src/goosestation-libretro'
 cat > 'src/goosestation-libretro/version.h' <<'PATCHEND'
 #pragma once
 
-#define GOOSESTATION_VERSION "0.6.3"
+#define GOOSESTATION_VERSION "0.6.4"
 
 // Short SHA of the upstream DuckStation commit this core was built against.
 // Injected at build time (-DGOOSE_UPSTREAM_ID); "dev" when built without it.

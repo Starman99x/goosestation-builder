@@ -14,7 +14,7 @@ systemid = "playstation"
 
 # Libretro Features
 database = "Sony - PlayStation"
-display_version = "0.6.3+7d19968"
+display_version = "0.6.4+7d19968"
 supports_no_game = "true"
 hw_render = "true"
 required_hw_api = "OpenGL Core >= 3.3 | Vulkan >= 1.0 | Deko3D"
