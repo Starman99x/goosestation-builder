@@ -7,6 +7,60 @@ the core for one target. Build natively (you supply the toolchain) or in Docker
 
 `make help` lists every target and the pinned upstream commit.
 
+## Skip engine
+
+GooseStation can automatically fast-forward through **skippable sequences** — stretches with
+no meaningful input where nothing is lost by speeding up: loading screens, transition and
+area-change animations, fade-in/out, and load-hiding intros. During a skip the emulation runs
+at full speed with audio muted and frames unpresented, so loads genuinely complete faster and
+emulated state stays correct — nothing is faked.
+
+It is **off by default**; enable the **Skip Engine** core option. Per-game rules live in a
+hand-editable `<RetroArch system dir>/goosestation/skip_rules.yaml`, keyed by disc serial and
+shipped with built-in defaults. Each rule is a pair of conditions (in rcheevos syntax) marking
+where a sequence begins and ends, plus a frame cap.
+
+### Trainer
+
+A built-in trainer discovers a new game's rule live while you play. You teach it with two kinds
+of mark: hold an **IN-SEQ** mark while you are *certainly* inside the sequence, and an
+**OUT-SEQ** mark during *certain* normal gameplay; leave the fuzzy start/end ramps unmarked.
+Repeat across a few different instances until the on-screen candidate count narrows, then save —
+the rule appends to `skip_rules.yaml` and takes effect on the next game load.
+
+Full guide — workflow, marking tips, the three detector lenses, and the rule-file format:
+**[SKIP_TRAINER.md](SKIP_TRAINER.md)**.
+
+**Keyboard (numpad):**
+
+| Key | Action |
+|-----|--------|
+| `/` | Enable / disable the trainer for this game |
+| `7` | Toggle the IN-SEQ mark (you are in the sequence) |
+| `8` | Toggle the OUT-SEQ mark (normal gameplay) |
+| `*` | Toggle the live overlay (marks, candidate counts, best guess) |
+| `0` | Save the best discovered rule |
+| `.` | Save every surviving candidate (prune the rest in the YAML) |
+| `4` | Undo the last mark |
+| `5` | Reset candidates (start over) |
+
+Numpad keys need **NumLock on**. If a key doesn't reach the core, toggle RetroArch's **Game
+Focus** (default **Scroll Lock**), which routes all keys to the core.
+
+**Controller** — for keyboard-less devices (Switch, Android). Enable the **Skip Trainer
+Controller Hotkeys** core option, then **hold SELECT** on port 1 and tap:
+
+| Button (hold SELECT) | Action |
+|----------------------|--------|
+| R3 | Enable / disable the trainer |
+| Cross (✕) | IN-SEQ mark |
+| Circle (○) | OUT-SEQ mark |
+| L1 | Toggle the live overlay |
+| R2 | Save the best rule |
+| R1 | Save every surviving candidate |
+| L2 | Undo the last mark |
+| L3 | Reset candidates |
+
 ## Quick start
 
     make linux            # native build -> dist/linux-x86_64/
