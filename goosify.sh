@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Patch: 7d1996827022cc557cc26539c071dd3a54e1809b → GooseStation 0.6.5 WORKING
+# Patch: 7d1996827022cc557cc26539c071dd3a54e1809b → GooseStation 0.6.6 WORKING
 # M = smart ed (indent→s, del→d, add→a), A = copy file, D = rm
 set -e
 echo 'GOOSIFYING...'
@@ -20424,7 +20424,7 @@ mkdir -p 'src/goosestation-libretro'
 cat > 'src/goosestation-libretro/version.h' <<'PATCHEND'
 #pragma once
 
-#define GOOSESTATION_VERSION "0.6.5"
+#define GOOSESTATION_VERSION "0.6.6"
 
 // Short SHA of the upstream DuckStation commit this core was built against.
 // Injected at build time (-DGOOSE_UPSTREAM_ID); "dev" when built without it.
