@@ -30,11 +30,13 @@ NDK_DOWNLOAD_URL="https://github.com/lzhiyong/termux-ndk/releases/download/andro
 
 # ── 1. Termux packages ────────────────────────────────────────────────────────
 
+echo "==> refreshing package metadata..."
+apt update -y
 echo "==> running apt full-upgrade to avoid breaking curl..."
 DEBIAN_FRONTEND=noninteractive apt full-upgrade -y -o Dpkg::Options::='--force-confnew'
 
 echo "==> Installing Termux packages..."
-pkg install -y cmake clang lld llvm binutils make git curl p7zip ed xz-utils zstd
+pkg install -y cmake clang lld llvm binutils make git curl p7zip ed xz-utils zstd rsync
 
 # ── 2. NDK r29 (lzhiyong aarch64 build) ──────────────────────────────────────
 
@@ -71,13 +73,18 @@ fi
 
 GOOSIFY_HASH="$(sha256sum "${SCRIPT_DIR}/goosify.sh" | cut -d' ' -f1)"
 if [ ! -f "${SRC_DIR}/.goosified" ] || [ "$(cat "${SRC_DIR}/.goosified")" != "$GOOSIFY_HASH" ]; then
-    rm -rf "$SRC_DIR"
-    mkdir -p "$SRC_ROOT"
-    echo "==> Extracting source..."
-    tar -xzf "$TARBALL" -C "$SRC_ROOT"
-    echo "==> Goosifying..."
-    cp "${SCRIPT_DIR}/goosify.sh" "${SRC_DIR}/goosify.sh"
-    (cd "$SRC_DIR" && bash ./goosify.sh)
+    mkdir -p "$SRC_DIR"
+    stage="$(mktemp -d)"
+    echo "==> Extracting source + applying goosify.sh in staging dir..."
+    tar -xzf "$TARBALL" -C "$stage"
+    cp "${SCRIPT_DIR}/goosify.sh" "${stage}/duckstation-${UPSTREAM_COMMIT}/goosify.sh"
+    (cd "${stage}/duckstation-${UPSTREAM_COMMIT}" && bash ./goosify.sh)
+    # Content-diff into the persistent tree: changed files get a fresh mtime,
+    # byte-identical ones are skipped — keeps make/CMake incrementals honest.
+    echo "==> Syncing into ${SRC_DIR}..."
+    rsync -rc --no-times --delete --exclude=.goosified \
+        "${stage}/duckstation-${UPSTREAM_COMMIT}/" "${SRC_DIR}/"
+    rm -rf "$stage"
     echo "$GOOSIFY_HASH" > "${SRC_DIR}/.goosified"
 fi
 
@@ -95,9 +102,12 @@ fi
 
 # ── 6. Configure & build ──────────────────────────────────────────────────────
 
-echo "==> Clearing build dir to prevent stale cmake cache..."
-rm -rf "$BUILD_DIR"
+if [ -f "${BUILD_DIR}/.upstream" ] && [ "$(cat "${BUILD_DIR}/.upstream")" != "$UPSTREAM_COMMIT" ]; then
+    echo "==> Upstream pin changed; wiping stale build dir..."
+    rm -rf "$BUILD_DIR"
+fi
 mkdir -p "$BUILD_DIR"
+echo "$UPSTREAM_COMMIT" > "${BUILD_DIR}/.upstream"
 
 echo "==> Configuring..."
 
@@ -168,6 +178,11 @@ echo ""
 echo "==> Done!"
 echo "  Artifact: ${DIST_DIR}/goosestation_libretro.so"
 
-termux-setup-storage
-cp -v dist/android/goosestation_libretro.so  ~/storage/shared/Download
-cp -v dist/android/goosestation_libretro.info  ~/storage/shared/Retroarch/info
+if [ -d ~/storage/shared ] && [ -w ~/storage/shared ]; then
+    echo "==> Termux storage already set up; skipping termux-setup-storage."
+else
+    termux-setup-storage
+fi
+mkdir -p ~/storage/shared/Retroarch/info
+cp -v "${DIST_DIR}/goosestation_libretro.so"   ~/storage/shared/Download/
+cp -v "${DIST_DIR}/goosestation_libretro.info" ~/storage/shared/Retroarch/info/
