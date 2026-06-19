@@ -35,6 +35,15 @@ HOST_ARCH := $(shell uname -m)
 LINUX_BUILD_DIR ?= $(CACHE_DIR)/linux-$(HOST_ARCH)
 LINUX_DEPS_DIR ?= $(LINUX_BUILD_DIR)/deps
 
+# Compiler for native linux / linux-static: clang if present, else gcc.
+# Override: make linux LINUX_CC=gcc LINUX_CXX=g++
+ifeq ($(origin LINUX_CC),undefined)
+LINUX_CC := $(shell command -v clang >/dev/null 2>&1 && echo clang || echo gcc)
+endif
+ifeq ($(origin LINUX_CXX),undefined)
+LINUX_CXX := $(shell command -v clang++ >/dev/null 2>&1 && echo clang++ || echo g++)
+endif
+
 MINGW_PREFIX ?= x86_64-w64-mingw32
 MINGW_BUILD_DIR ?= $(CACHE_DIR)/mingw
 MINGW_DEPS_DIR ?= $(MINGW_BUILD_DIR)/deps
@@ -150,8 +159,8 @@ $(LINUX_UNSTRIPPED): prepare $(LINUX_DEPS_DIR)/.deps-ready
 	@PKG_CONFIG_PATH="$(LINUX_DEPS_DIR)/lib/pkgconfig:$${PKG_CONFIG_PATH}" \
 		$(CMAKE) -S $(SRC_DIR) -B $(BUILD_ROOT)/linux \
 		-DCMAKE_BUILD_TYPE=Release \
-		-DCMAKE_C_COMPILER=clang \
-		-DCMAKE_CXX_COMPILER=clang++ \
+		-DCMAKE_C_COMPILER=$(LINUX_CC) \
+		-DCMAKE_CXX_COMPILER=$(LINUX_CXX) \
 		-DBUILD_LIBRETRO=ON \
 		-DGOOSE_UPSTREAM_ID=$(GOOSE_UPSTREAM_ID) \
 		-DBUILD_REGTEST=OFF \
@@ -194,8 +203,8 @@ $(LINUX_STATIC_UNSTRIPPED): prepare $(LINUX_STATIC_DEPS_DIR)/.deps-ready
 	@PKG_CONFIG_PATH="$(LINUX_STATIC_DEPS_DIR)/lib/pkgconfig:$${PKG_CONFIG_PATH}" \
 		$(CMAKE) -S $(SRC_DIR) -B $(BUILD_ROOT)/linux-static \
 		-DCMAKE_BUILD_TYPE=Release \
-		-DCMAKE_C_COMPILER=clang \
-		-DCMAKE_CXX_COMPILER=clang++ \
+		-DCMAKE_C_COMPILER=$(LINUX_CC) \
+		-DCMAKE_CXX_COMPILER=$(LINUX_CXX) \
 		-DBUILD_LIBRETRO=ON \
 		-DGOOSE_UPSTREAM_ID=$(GOOSE_UPSTREAM_ID) \
 		-DBUILD_REGTEST=OFF \

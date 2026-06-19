@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Patch: 7d1996827022cc557cc26539c071dd3a54e1809b → GooseStation 0.6.6 WORKING
+# Patch: 7d1996827022cc557cc26539c071dd3a54e1809b → GooseStation 0.6.6
 # M = smart ed (indent→s, del→d, add→a), A = copy file, D = rm
 set -e
 echo 'GOOSIFYING...'
@@ -5601,6 +5601,12 @@ add_custom_command(
   COMMENT "Embedding skip engine default rules"
 )
 target_sources(goosestation_libretro PRIVATE "${EMBEDDED_SKIP_RULES_CPP}")
+
+set_source_files_properties(
+  "${CMAKE_SOURCE_DIR}/src/common/fastjmp.cpp"
+  DIRECTORY "${CMAKE_SOURCE_DIR}/src/common"
+  PROPERTIES COMPILE_OPTIONS "-fno-lto"
+)
 
 # Position-independent code for shared library
 set_target_properties(goosestation_libretro PROPERTIES POSITION_INDEPENDENT_CODE ON)
