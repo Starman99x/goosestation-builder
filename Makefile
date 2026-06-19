@@ -44,6 +44,9 @@ ifeq ($(origin LINUX_CXX),undefined)
 LINUX_CXX := $(shell command -v clang++ >/dev/null 2>&1 && echo clang++ || echo g++)
 endif
 
+# Wipe a build dir if its cached compiler differs from the requested one.
+wipe_if_cc_changed = if [ -f "$(1)/CMakeCache.txt" ]; then cached=$$(sed -n 's/^CMAKE_CXX_COMPILER:[^=]*=//p' "$(1)/CMakeCache.txt"); have=$$(command -v "$$cached" 2>/dev/null || echo "$$cached"); want=$$(command -v $(LINUX_CXX) 2>/dev/null || echo $(LINUX_CXX)); [ -z "$$cached" ] || [ "$$have" = "$$want" ] || { echo "==> compiler changed ($$cached -> $(LINUX_CXX)); wiping $(1)"; rm -rf "$(1)"; }; fi
+
 MINGW_PREFIX ?= x86_64-w64-mingw32
 MINGW_BUILD_DIR ?= $(CACHE_DIR)/mingw
 MINGW_DEPS_DIR ?= $(MINGW_BUILD_DIR)/deps
@@ -156,6 +159,7 @@ linux-unstripped: $(LINUX_UNSTRIPPED)
 
 $(LINUX_UNSTRIPPED): prepare $(LINUX_DEPS_DIR)/.deps-ready
 	@echo "==> Configuring Linux build"
+	@$(call wipe_if_cc_changed,$(BUILD_ROOT)/linux)
 	@PKG_CONFIG_PATH="$(LINUX_DEPS_DIR)/lib/pkgconfig:$${PKG_CONFIG_PATH}" \
 		$(CMAKE) -S $(SRC_DIR) -B $(BUILD_ROOT)/linux \
 		-DCMAKE_BUILD_TYPE=Release \
@@ -200,6 +204,7 @@ linux-static-unstripped: $(LINUX_STATIC_UNSTRIPPED)
 
 $(LINUX_STATIC_UNSTRIPPED): prepare $(LINUX_STATIC_DEPS_DIR)/.deps-ready
 	@echo "==> Configuring Linux static build"
+	@$(call wipe_if_cc_changed,$(BUILD_ROOT)/linux-static)
 	@PKG_CONFIG_PATH="$(LINUX_STATIC_DEPS_DIR)/lib/pkgconfig:$${PKG_CONFIG_PATH}" \
 		$(CMAKE) -S $(SRC_DIR) -B $(BUILD_ROOT)/linux-static \
 		-DCMAKE_BUILD_TYPE=Release \
