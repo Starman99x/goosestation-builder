@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Patch: 7d1996827022cc557cc26539c071dd3a54e1809b → GooseStation 0.6.6
+# Patch: 7d1996827022cc557cc26539c071dd3a54e1809b → GooseStation 0.6.6 WORKING
 # M = smart ed (indent→s, del→d, add→a), A = copy file, D = rm
 set -e
 echo 'GOOSIFYING...'
@@ -35,7 +35,26 @@ set(BUILD_LIBRETRO ON CACHE BOOL "Build the GooseStation libretro core" FORCE)
 
 include(DuckStationUtils)
 
-detect_operating_system()
+if(CMAKE_VERSION VERSION_LESS 3.25.0 AND CMAKE_SYSTEM_NAME MATCHES "Linux")
+  set(LINUX TRUE)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "NintendoSwitch" OR CMAKE_SYSTEM_NAME STREQUAL "Switch")
+  set(SWITCH TRUE)
+  add_definitions(-D__SWITCH__)
+  message(STATUS "GooseStation target: Nintendo Switch")
+elseif(WIN32)
+  message(STATUS "GooseStation target: Windows")
+elseif(APPLE AND NOT IOS)
+  message(STATUS "GooseStation target: macOS")
+elseif(LINUX)
+  message(STATUS "GooseStation target: Linux")
+elseif(ANDROID)
+  message(STATUS "GooseStation target: Android")
+elseif(BSD)
+  message(STATUS "GooseStation target: BSD")
+else()
+  message(FATAL_ERROR "GooseStation: unsupported platform")
+endif()
 detect_compiler()
 detect_architecture()
 detect_page_size()
@@ -80,38 +99,6 @@ endif()
 
 add_subdirectory(dep)
 add_subdirectory(src)
-PATCHEND
-# Modify: CMakeModules/DuckStationBuildSummary.cmake
-ed -s 'CMakeModules/DuckStationBuildSummary.cmake' <<'PATCHEND'
-33,50d
-wq
-PATCHEND
-# Modify: CMakeModules/DuckStationUtils.cmake
-ed -s 'CMakeModules/DuckStationUtils.cmake' <<'PATCHEND'
-27s/^  /	/
-28s/^    /		/
-29s/^  /	/
-30s/^    /		/
-31s/^  /	/
-32s/^    /		/
-33s/^  /	/
-34s/^    /		/
-35s/^  /	/
-30a
-	elseif(ANDROID)
-		message(STATUS "Building for Android.")
-.
-24,26d
-23a
-	if(CMAKE_SYSTEM_NAME STREQUAL "NintendoSwitch" OR CMAKE_SYSTEM_NAME STREQUAL "Switch")
-		set(SWITCH TRUE PARENT_SCOPE)
-		set(SWITCH TRUE)
-		add_definitions(-D__SWITCH__)
-		message(STATUS "Building for Nintendo Switch.")
-	elseif(WIN32)
-		message(STATUS "Building for Windows.")
-.
-wq
 PATCHEND
 mkdir -p 'CMakeModules'
 # Add: CMakeModules/GooseAndroidDepsAliases.cmake
@@ -1678,16 +1665,7 @@ PATCHEND
 # Modify: src/core/CMakeLists.txt
 ed -s 'src/core/CMakeLists.txt' <<'PATCHEND'
 163s/^/  /
-189s/^/  /
 218,226d
-189a
-  else()
-    target_compile_definitions(core PUBLIC "ENABLE_RECOMPILER=1" "ENABLE_MMAP_FASTMEM=1")
-  endif()
-.
-188a
-  if(SWITCH)
-.
 163a
 endif()
 .
@@ -3031,53 +3009,44 @@ ed -s 'src/core/guncon.cpp' <<'PATCHEND'
 
 void GunCon::SetNormalizedPosition(float norm_x, float norm_y, bool offscreen)
 {
-  m_position_dirty = true;
   m_shoot_offscreen = offscreen;
 
   if (offscreen)
   {
-    m_position_x = 0x01;
-    m_position_y = 0x0A;
+    // Negative coordinates fail UpdatePosition()'s active-area test, yielding the off-screen sentinel.
+    m_injected_display_pos = GSVector2(-1.0f, -1.0f);
     return;
   }
 
   const GSVector4i active_rect = GPU::GetCRTCVideoActiveRect();
-  const float display_x = std::clamp(norm_x, 0.0f, 1.0f) * static_cast<float>(active_rect.width());
-  const float display_y = std::clamp(norm_y, 0.0f, 1.0f) * static_cast<float>(active_rect.height());
-  const GSVector2 display_pos(display_x, display_y);
-
-  u32 tick, line;
-  s32 offset_tick, offset_line;
-  if (!GPU::ConvertDisplayCoordinatesToBeamTicksAndLines(display_pos, m_x_scale, &tick, &line) ||
-      (offset_tick = static_cast<s32>(tick) + m_tick_offset) < 0 ||
-      (offset_line = static_cast<s32>(line) + m_line_offset) < 0)
-  {
-    m_position_x = 0x01;
-    m_position_y = 0x0A;
-    return;
-  }
-
-  const double divider = static_cast<double>(GPU::GetCRTCFrequency()) / 8000000.0;
-  m_position_x = static_cast<u16>(static_cast<float>(offset_tick) / static_cast<float>(divider));
-  m_position_y = static_cast<u16>(offset_line);
+  m_injected_display_pos = GSVector2(std::clamp(norm_x, 0.0f, 1.0f) * static_cast<float>(active_rect.width()),
+                                     std::clamp(norm_y, 0.0f, 1.0f) * static_cast<float>(active_rect.height()));
 .
-208a
-  if (m_position_dirty)
+211d
+210a
+  GSVector2 display_pos = GPU::ConvertScreenCoordinatesToDisplayCoordinates(GSVector2(window_x, window_y));
+  if (m_injected_display_pos.has_value()) // [goose] host-provided normalized aim overrides the emulated pointer
   {
-    m_position_dirty = false;
-    return;
+    display_pos = m_injected_display_pos.value();
+    m_injected_display_pos.reset();
   }
-
 .
 wq
 PATCHEND
 # Modify: src/core/guncon.h
 ed -s 'src/core/guncon.h' <<'PATCHEND'
 82a
-  bool m_position_dirty = false;
+  std::optional<GSVector2> m_injected_display_pos;
 .
-44a
+43a
+
   void SetNormalizedPosition(float norm_x, float norm_y, bool offscreen);
+.
+8a
+#include <optional>
+.
+7a
+#include "common/gsvector.h"
 
 .
 wq
@@ -3213,64 +3182,51 @@ wq
 PATCHEND
 # Modify: src/core/justifier.cpp
 ed -s 'src/core/justifier.cpp' <<'PATCHEND'
-293a
-
-  UpdateIRQEvent();
+295a
 }
 
 void Justifier::SetNormalizedPosition(float norm_x, float norm_y, bool offscreen)
 {
-  m_position_dirty = true;
+  // Host drives off-screen via the sentinel below; keep the native shoot-off-screen reload counter dormant.
+  m_shoot_offscreen = 0;
 
   if (offscreen)
   {
-    m_position_valid = false;
-    UpdateIRQEvent();
+    // Negative coordinates fail UpdatePosition()'s active-area test, marking the shot off-screen.
+    m_injected_display_pos = GSVector2(-1.0f, -1.0f);
     return;
   }
 
   const GSVector4i active_rect = GPU::GetCRTCVideoActiveRect();
-  const float display_x = std::clamp(norm_x, 0.0f, 1.0f) * static_cast<float>(active_rect.width());
-  const float display_y = std::clamp(norm_y, 0.0f, 1.0f) * static_cast<float>(active_rect.height());
-  const GSVector2 display_pos(display_x, display_y);
-
-  u32 tick, line;
-  if (!GPU::ConvertDisplayCoordinatesToBeamTicksAndLines(display_pos, m_x_scale, &tick, &line))
-  {
-    m_position_valid = false;
-    UpdateIRQEvent();
-    return;
-  }
-
-  m_position_valid = true;
-
-  m_irq_tick = static_cast<u16>(static_cast<TickCount>(tick) +
-                                System::ScaleTicksToOverclock(static_cast<TickCount>(m_tick_offset)));
-  m_irq_first_line = static_cast<u16>(std::clamp<s32>(static_cast<s32>(line) + m_first_line_offset,
-                                                      static_cast<s32>(GPU::GetCRTCActiveStartLine()),
-                                                      static_cast<s32>(GPU::GetCRTCActiveEndLine())));
-  m_irq_last_line = static_cast<u16>(std::clamp<s32>(static_cast<s32>(line) + m_last_line_offset,
-                                                     static_cast<s32>(GPU::GetCRTCActiveStartLine()),
-                                                     static_cast<s32>(GPU::GetCRTCActiveEndLine())));
+  m_injected_display_pos = GSVector2(std::clamp(norm_x, 0.0f, 1.0f) * static_cast<float>(active_rect.width()),
+                                     std::clamp(norm_y, 0.0f, 1.0f) * static_cast<float>(active_rect.height()));
 .
-206a
-  if (m_position_dirty)
+222d
+221a
+  GSVector2 display_pos = GPU::ConvertScreenCoordinatesToDisplayCoordinates(GSVector2(window_x, window_y));
+  if (m_injected_display_pos.has_value()) // [goose] host-provided normalized aim overrides the emulated pointer
   {
-    m_position_dirty = false;
-    return;
+    display_pos = m_injected_display_pos.value();
+    m_injected_display_pos.reset();
   }
-
 .
 wq
 PATCHEND
 # Modify: src/core/justifier.h
 ed -s 'src/core/justifier.h' <<'PATCHEND'
 95a
-  bool m_position_dirty = false;
+  std::optional<GSVector2> m_injected_display_pos;
 .
 46a
 
   void SetNormalizedPosition(float norm_x, float norm_y, bool offscreen);
+.
+9a
+#include <optional>
+.
+8a
+#include "common/gsvector.h"
+
 .
 wq
 PATCHEND
@@ -14406,18 +14362,54 @@ namespace LibretroHost {
 static bool s_system_initialized = false;
 static bool s_core_initialized = false;
 static bool s_game_loaded = false;
+// RetroArch drops SET_CORE_OPTIONS_DISPLAY calls made during retro_load_game (the options menu
+// isn't built yet), so a per-game controller override leaves stale options shown. Re-issue the
+// visibility refresh on the first retro_run frame after load, when the menu exists.
+static bool s_sync_options_display_pending = false;
 static ConsoleRegion s_console_region = ConsoleRegion::NTSC_U;
 static bool s_frame_done = false;
 static bool s_shutdown_requested = false;
 static bool s_supports_input_bitmasks = false;
 
 enum class LightgunMouseAction : u8 { None, Trigger, ShootOffscreen, A, B, Start, Back };
-static LightgunMouseAction s_guncon_left_click = LightgunMouseAction::Trigger;
-static LightgunMouseAction s_guncon_right_click = LightgunMouseAction::A;
-static LightgunMouseAction s_guncon_middle_click = LightgunMouseAction::ShootOffscreen;
-static LightgunMouseAction s_justifier_left_click = LightgunMouseAction::Trigger;
-static LightgunMouseAction s_justifier_right_click = LightgunMouseAction::ShootOffscreen;
-static LightgunMouseAction s_justifier_middle_click = LightgunMouseAction::None;
+
+// Host-mouse buttons usable as configurable lightgun click sources, in core-option order. Wheel and
+// horizontal-wheel report as one-frame pulses (momentary), so a latch stretches them into a brief hold.
+enum MouseClickSource : u8 {
+  MCS_LEFT, MCS_RIGHT, MCS_MIDDLE, MCS_BUTTON4, MCS_BUTTON5,
+  MCS_WHEELUP, MCS_WHEELDOWN, MCS_HWHEELUP, MCS_HWHEELDOWN, MCS_COUNT
+};
+static constexpr unsigned k_mouse_click_ids[MCS_COUNT] = {
+  RETRO_DEVICE_ID_MOUSE_LEFT,          RETRO_DEVICE_ID_MOUSE_RIGHT,         RETRO_DEVICE_ID_MOUSE_MIDDLE,
+  RETRO_DEVICE_ID_MOUSE_BUTTON_4,      RETRO_DEVICE_ID_MOUSE_BUTTON_5,
+  RETRO_DEVICE_ID_MOUSE_WHEELUP,       RETRO_DEVICE_ID_MOUSE_WHEELDOWN,
+  RETRO_DEVICE_ID_MOUSE_HORIZ_WHEELUP, RETRO_DEVICE_ID_MOUSE_HORIZ_WHEELDOWN,
+};
+static constexpr bool k_mouse_click_momentary[MCS_COUNT] = {
+  false, false, false, false, false, true, true, true, true
+};
+static constexpr u8 k_wheel_latch_frames = 6; // hold a wheel-driven action briefly so a single notch registers
+
+static LightgunMouseAction s_guncon_click[MCS_COUNT] = {
+  LightgunMouseAction::Trigger, LightgunMouseAction::A, LightgunMouseAction::ShootOffscreen};
+static LightgunMouseAction s_justifier_click[MCS_COUNT] = {
+  LightgunMouseAction::Trigger, LightgunMouseAction::ShootOffscreen, LightgunMouseAction::None};
+static u8 s_mouse_click_latch[NUM_CONTROLLER_AND_CARD_PORTS][MCS_COUNT] = {};
+
+// Read a click source; momentary (wheel) sources are stretched by a latch so a one-frame pulse still drives the action.
+static bool ReadMouseClickSource(u32 port, u8 src)
+{
+  const bool raw = s_input_state_callback(port, RETRO_DEVICE_MOUSE, 0, k_mouse_click_ids[src]) != 0;
+  if (!k_mouse_click_momentary[src])
+    return raw;
+
+  u8& latch = s_mouse_click_latch[port][src];
+  if (raw)
+    latch = k_wheel_latch_frames;
+  else if (latch > 0)
+    latch--;
+  return latch > 0;
+}
 static std::string s_system_directory;
 static std::string s_save_directory;
 static std::string s_core_assets_directory;
@@ -14595,6 +14587,7 @@ static bool PerformDeferredBoot()
   LibretroHost::s_deferred_boot_pending = false;
   LibretroHost::s_deferred_boot_path.clear();
   LibretroHost::s_game_loaded = true;
+  LibretroHost::s_sync_options_display_pending = true;
 
   LibretroHost::s_save_state_buffer.resize(System::GetMaxSaveStateSize(g_settings.cpu_enable_8mb_ram));
 
@@ -15538,19 +15531,13 @@ void LibretroHost::UpdateControllers()
 
     if (type == ControllerType::GunCon)
     {
-      const bool ms_left = s_input_state_callback(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_LEFT) != 0;
-      const bool ms_right = s_input_state_callback(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_RIGHT) != 0;
-      const bool ms_middle = s_input_state_callback(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_MIDDLE) != 0;
       const bool jp_a = s_input_state_callback(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A) != 0;
       const bool jp_b = s_input_state_callback(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B) != 0;
-      const bool lg_trigger = s_input_state_callback(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_TRIGGER) != 0;
-      const bool lg_reload = s_input_state_callback(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_RELOAD) != 0;
-      const bool lg_aux_a = s_input_state_callback(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_AUX_A) != 0;
-      const bool lg_aux_b = s_input_state_callback(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_AUX_B) != 0;
-
-      bool trigger = lg_trigger, shoot_offscreen = lg_reload, btn_a = jp_a || lg_aux_a, btn_b = jp_b || lg_aux_b;
-      auto apply_guncon = [&](LightgunMouseAction action, bool pressed) {
-        if (!pressed) return;
+      // The configurable click options own the host-mouse buttons. RetroArch also re-exposes the same
+      // mouse as fixed gun buttons (left=Trigger/middle=Reload via RETRO_DEVICE_LIGHTGUN); folding those
+      // in would shadow the options, so A/B come from the RetroPad only.
+      bool trigger = false, shoot_offscreen = false, btn_a = jp_a, btn_b = jp_b;
+      auto apply_guncon = [&](LightgunMouseAction action) {
         switch (action) {
           case LightgunMouseAction::Trigger: trigger = true; break;
           case LightgunMouseAction::ShootOffscreen: shoot_offscreen = true; break;
@@ -15559,12 +15546,13 @@ void LibretroHost::UpdateControllers()
           default: break;
         }
       };
-      apply_guncon(s_guncon_left_click, ms_left);
-      apply_guncon(s_guncon_right_click, ms_right);
-      apply_guncon(s_guncon_middle_click, ms_middle);
+      for (u8 src = 0; src < MCS_COUNT; src++)
+        if (ReadMouseClickSource(port, src))
+          apply_guncon(s_guncon_click[src]);
 
-      controller->SetBindState(static_cast<u32>(GunCon::Binding::Trigger), trigger ? 1.0f : 0.0f);
-      controller->SetBindState(static_cast<u32>(GunCon::Binding::ShootOffscreen), shoot_offscreen ? 1.0f : 0.0f);
+      // Off-screen reload = trigger pulled while aimed off-screen. SetNormalizedPosition below forces the
+      // off-screen aim; the trigger here completes the shot.
+      controller->SetBindState(static_cast<u32>(GunCon::Binding::Trigger), (trigger || shoot_offscreen) ? 1.0f : 0.0f);
       controller->SetBindState(static_cast<u32>(GunCon::Binding::A), btn_a ? 1.0f : 0.0f);
       controller->SetBindState(static_cast<u32>(GunCon::Binding::B), btn_b ? 1.0f : 0.0f);
 
@@ -15581,19 +15569,14 @@ void LibretroHost::UpdateControllers()
 
     if (type == ControllerType::Justifier)
     {
-      const bool ms_left = s_input_state_callback(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_LEFT) != 0;
-      const bool ms_right = s_input_state_callback(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_RIGHT) != 0;
-      const bool ms_middle = s_input_state_callback(port, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_MIDDLE) != 0;
       const bool jp_start = s_input_state_callback(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START) != 0;
       const bool jp_back = s_input_state_callback(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT) != 0;
-      const bool lg_trigger = s_input_state_callback(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_TRIGGER) != 0;
-      const bool lg_reload = s_input_state_callback(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_RELOAD) != 0;
-      const bool lg_start = s_input_state_callback(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_START) != 0;
-      const bool lg_select = s_input_state_callback(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SELECT) != 0;
 
-      bool trigger = lg_trigger, shoot_offscreen = lg_reload, start = jp_start || lg_start, back = jp_back || lg_select;
-      auto apply_justifier = [&](LightgunMouseAction action, bool pressed) {
-        if (!pressed) return;
+      // The configurable click options own the host-mouse buttons. RetroArch also re-exposes the same
+      // mouse as fixed gun buttons (left=Trigger/right=Start/middle=Reload via RETRO_DEVICE_LIGHTGUN);
+      // folding those in would shadow the options, so Start/Back come from the RetroPad only.
+      bool trigger = false, shoot_offscreen = false, start = jp_start, back = jp_back;
+      auto apply_justifier = [&](LightgunMouseAction action) {
         switch (action) {
           case LightgunMouseAction::Trigger: trigger = true; break;
           case LightgunMouseAction::ShootOffscreen: shoot_offscreen = true; break;
@@ -15602,14 +15585,15 @@ void LibretroHost::UpdateControllers()
           default: break;
         }
       };
-      apply_justifier(s_justifier_left_click, ms_left);
-      apply_justifier(s_justifier_right_click, ms_right);
-      apply_justifier(s_justifier_middle_click, ms_middle);
+      for (u8 src = 0; src < MCS_COUNT; src++)
+        if (ReadMouseClickSource(port, src))
+          apply_justifier(s_justifier_click[src]);
 
-      controller->SetBindState(static_cast<u32>(Justifier::Binding::Trigger), trigger ? 1.0f : 0.0f);
+      // Off-screen reload = trigger pulled while aimed off-screen. SetNormalizedPosition below forces the
+      // off-screen aim (injected sentinel kills the light IRQ); the trigger here completes the shot.
+      controller->SetBindState(static_cast<u32>(Justifier::Binding::Trigger), (trigger || shoot_offscreen) ? 1.0f : 0.0f);
       controller->SetBindState(static_cast<u32>(Justifier::Binding::Start), start ? 1.0f : 0.0f);
       controller->SetBindState(static_cast<u32>(Justifier::Binding::Back), back ? 1.0f : 0.0f);
-      controller->SetBindState(static_cast<u32>(Justifier::Binding::ShootOffscreen), shoot_offscreen ? 1.0f : 0.0f);
 
       const int16_t gun_x = s_input_state_callback(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X);
       const int16_t gun_y = s_input_state_callback(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y);
@@ -16307,12 +16291,16 @@ void LibretroHost::UpdateVariables(bool force)
         if (std::strcmp(v, "None") == 0) return LightgunMouseAction::None;
         return fallback;
       };
-      if (GetVariable("goosestation_guncon_left_click", &value))
-        s_guncon_left_click = parse_guncon_action(value, LightgunMouseAction::Trigger);
-      if (GetVariable("goosestation_guncon_right_click", &value))
-        s_guncon_right_click = parse_guncon_action(value, LightgunMouseAction::A);
-      if (GetVariable("goosestation_guncon_middle_click", &value))
-        s_guncon_middle_click = parse_guncon_action(value, LightgunMouseAction::ShootOffscreen);
+      static const struct { const char* key; u8 src; } guncon_click_keys[] = {
+        {"goosestation_guncon_left_click", MCS_LEFT},          {"goosestation_guncon_right_click", MCS_RIGHT},
+        {"goosestation_guncon_middle_click", MCS_MIDDLE},      {"goosestation_guncon_button4_click", MCS_BUTTON4},
+        {"goosestation_guncon_button5_click", MCS_BUTTON5},    {"goosestation_guncon_wheelup_click", MCS_WHEELUP},
+        {"goosestation_guncon_wheeldown_click", MCS_WHEELDOWN},{"goosestation_guncon_hwheelup_click", MCS_HWHEELUP},
+        {"goosestation_guncon_hwheeldown_click", MCS_HWHEELDOWN},
+      };
+      for (const auto& k : guncon_click_keys)
+        if (GetVariable(k.key, &value))
+          s_guncon_click[k.src] = parse_guncon_action(value, s_guncon_click[k.src]);
     }
     else if (type == "Justifier")
     {
@@ -16338,12 +16326,16 @@ void LibretroHost::UpdateVariables(bool force)
         if (std::strcmp(v, "None") == 0) return LightgunMouseAction::None;
         return fallback;
       };
-      if (GetVariable("goosestation_justifier_left_click", &value))
-        s_justifier_left_click = parse_justifier_action(value, LightgunMouseAction::Trigger);
-      if (GetVariable("goosestation_justifier_right_click", &value))
-        s_justifier_right_click = parse_justifier_action(value, LightgunMouseAction::ShootOffscreen);
-      if (GetVariable("goosestation_justifier_middle_click", &value))
-        s_justifier_middle_click = parse_justifier_action(value, LightgunMouseAction::None);
+      static const struct { const char* key; u8 src; } justifier_click_keys[] = {
+        {"goosestation_justifier_left_click", MCS_LEFT},          {"goosestation_justifier_right_click", MCS_RIGHT},
+        {"goosestation_justifier_middle_click", MCS_MIDDLE},      {"goosestation_justifier_button4_click", MCS_BUTTON4},
+        {"goosestation_justifier_button5_click", MCS_BUTTON5},    {"goosestation_justifier_wheelup_click", MCS_WHEELUP},
+        {"goosestation_justifier_wheeldown_click", MCS_WHEELDOWN},{"goosestation_justifier_hwheelup_click", MCS_HWHEELUP},
+        {"goosestation_justifier_hwheeldown_click", MCS_HWHEELDOWN},
+      };
+      for (const auto& k : justifier_click_keys)
+        if (GetVariable(k.key, &value))
+          s_justifier_click[k.src] = parse_justifier_action(value, s_justifier_click[k.src]);
     }
     else if (type == "PlayStationMouse")
     {
@@ -18973,6 +18965,48 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "ShootOffscreen"
     },
     {
+      "goosestation_guncon_button4_click", "GunCon: Button 4", "GunCon Btn4",
+      "GunCon action assigned to mouse button 4 (side button; availability depends on the input driver).",
+      nullptr, "input",
+      {{"None", "None"}, {"Trigger", "Trigger"}, {"ShootOffscreen", "Shoot Offscreen (Reload)"}, {"A", "Button A"}, {"B", "Button B"}, {nullptr, nullptr}},
+      "None"
+    },
+    {
+      "goosestation_guncon_button5_click", "GunCon: Button 5", "GunCon Btn5",
+      "GunCon action assigned to mouse button 5 (side button; availability depends on the input driver).",
+      nullptr, "input",
+      {{"None", "None"}, {"Trigger", "Trigger"}, {"ShootOffscreen", "Shoot Offscreen (Reload)"}, {"A", "Button A"}, {"B", "Button B"}, {nullptr, nullptr}},
+      "None"
+    },
+    {
+      "goosestation_guncon_wheelup_click", "GunCon: Wheel Up", "GunCon WhlUp",
+      "GunCon action assigned to a wheel-up notch (momentary; best for Shoot Offscreen).",
+      nullptr, "input",
+      {{"None", "None"}, {"ShootOffscreen", "Shoot Offscreen (Reload)"}, {"Trigger", "Trigger"}, {"A", "Button A"}, {"B", "Button B"}, {nullptr, nullptr}},
+      "None"
+    },
+    {
+      "goosestation_guncon_wheeldown_click", "GunCon: Wheel Down", "GunCon WhlDn",
+      "GunCon action assigned to a wheel-down notch (momentary; best for Shoot Offscreen).",
+      nullptr, "input",
+      {{"None", "None"}, {"ShootOffscreen", "Shoot Offscreen (Reload)"}, {"Trigger", "Trigger"}, {"A", "Button A"}, {"B", "Button B"}, {nullptr, nullptr}},
+      "None"
+    },
+    {
+      "goosestation_guncon_hwheelup_click", "GunCon: H-Wheel Up", "GunCon HWhlUp",
+      "GunCon action assigned to a horizontal-wheel-up notch (momentary; rarely reported by input drivers).",
+      nullptr, "input",
+      {{"None", "None"}, {"ShootOffscreen", "Shoot Offscreen (Reload)"}, {"Trigger", "Trigger"}, {"A", "Button A"}, {"B", "Button B"}, {nullptr, nullptr}},
+      "None"
+    },
+    {
+      "goosestation_guncon_hwheeldown_click", "GunCon: H-Wheel Down", "GunCon HWhlDn",
+      "GunCon action assigned to a horizontal-wheel-down notch (momentary; rarely reported by input drivers).",
+      nullptr, "input",
+      {{"None", "None"}, {"ShootOffscreen", "Shoot Offscreen (Reload)"}, {"Trigger", "Trigger"}, {"A", "Button A"}, {"B", "Button B"}, {nullptr, nullptr}},
+      "None"
+    },
+    {
       "goosestation_justifier_x_scale", "Justifier: X Scale", "Justifier X Scale",
       "Scales Justifier X coordinates relative to the center of the screen.",
       nullptr, "input",
@@ -19040,6 +19074,48 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "Justifier action assigned to the middle mouse button.",
       nullptr, "input",
       {{"ShootOffscreen", "Shoot Offscreen (Reload)"}, {"Trigger", "Trigger"}, {"Start", "Start"}, {"Back", "Back"}, {"None", "None"}, {nullptr, nullptr}},
+      "None"
+    },
+    {
+      "goosestation_justifier_button4_click", "Justifier: Button 4", "Just. Btn4",
+      "Justifier action assigned to mouse button 4 (side button; availability depends on the input driver).",
+      nullptr, "input",
+      {{"None", "None"}, {"Trigger", "Trigger"}, {"ShootOffscreen", "Shoot Offscreen (Reload)"}, {"Start", "Start"}, {"Back", "Back"}, {nullptr, nullptr}},
+      "None"
+    },
+    {
+      "goosestation_justifier_button5_click", "Justifier: Button 5", "Just. Btn5",
+      "Justifier action assigned to mouse button 5 (side button; availability depends on the input driver).",
+      nullptr, "input",
+      {{"None", "None"}, {"Trigger", "Trigger"}, {"ShootOffscreen", "Shoot Offscreen (Reload)"}, {"Start", "Start"}, {"Back", "Back"}, {nullptr, nullptr}},
+      "None"
+    },
+    {
+      "goosestation_justifier_wheelup_click", "Justifier: Wheel Up", "Just. WhlUp",
+      "Justifier action assigned to a wheel-up notch (momentary; best for Shoot Offscreen).",
+      nullptr, "input",
+      {{"None", "None"}, {"ShootOffscreen", "Shoot Offscreen (Reload)"}, {"Trigger", "Trigger"}, {"Start", "Start"}, {"Back", "Back"}, {nullptr, nullptr}},
+      "None"
+    },
+    {
+      "goosestation_justifier_wheeldown_click", "Justifier: Wheel Down", "Just. WhlDn",
+      "Justifier action assigned to a wheel-down notch (momentary; best for Shoot Offscreen).",
+      nullptr, "input",
+      {{"None", "None"}, {"ShootOffscreen", "Shoot Offscreen (Reload)"}, {"Trigger", "Trigger"}, {"Start", "Start"}, {"Back", "Back"}, {nullptr, nullptr}},
+      "None"
+    },
+    {
+      "goosestation_justifier_hwheelup_click", "Justifier: H-Wheel Up", "Just. HWhlUp",
+      "Justifier action assigned to a horizontal-wheel-up notch (momentary; rarely reported by input drivers).",
+      nullptr, "input",
+      {{"None", "None"}, {"ShootOffscreen", "Shoot Offscreen (Reload)"}, {"Trigger", "Trigger"}, {"Start", "Start"}, {"Back", "Back"}, {nullptr, nullptr}},
+      "None"
+    },
+    {
+      "goosestation_justifier_hwheeldown_click", "Justifier: H-Wheel Down", "Just. HWhlDn",
+      "Justifier action assigned to a horizontal-wheel-down notch (momentary; rarely reported by input drivers).",
+      nullptr, "input",
+      {{"None", "None"}, {"ShootOffscreen", "Shoot Offscreen (Reload)"}, {"Trigger", "Trigger"}, {"Start", "Start"}, {"Back", "Back"}, {nullptr, nullptr}},
       "None"
     },
 
@@ -19607,6 +19683,12 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_guncon_left_click",
       "goosestation_guncon_right_click",
       "goosestation_guncon_middle_click",
+      "goosestation_guncon_button4_click",
+      "goosestation_guncon_button5_click",
+      "goosestation_guncon_wheelup_click",
+      "goosestation_guncon_wheeldown_click",
+      "goosestation_guncon_hwheelup_click",
+      "goosestation_guncon_hwheeldown_click",
     };
     for (const char* key : guncon_keys)
     {
@@ -19627,6 +19709,12 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_justifier_left_click",
       "goosestation_justifier_right_click",
       "goosestation_justifier_middle_click",
+      "goosestation_justifier_button4_click",
+      "goosestation_justifier_button5_click",
+      "goosestation_justifier_wheelup_click",
+      "goosestation_justifier_wheeldown_click",
+      "goosestation_justifier_hwheelup_click",
+      "goosestation_justifier_hwheeldown_click",
     };
     for (const char* key : justifier_keys)
     {
@@ -20004,6 +20092,12 @@ RETRO_API void retro_run(void)
   }
 
   LibretroHost::UpdateVariables();
+  if (LibretroHost::s_sync_options_display_pending)
+  {
+    LibretroHost::s_sync_options_display_pending = false;
+    if (LibretroHost::s_update_options_display)
+      LibretroHost::s_update_options_display();
+  }
   LibretroHost::UpdateControllers();
   Trainer::PollController(); // controller-chord trainer hotkeys (reads the just-polled input)
 
@@ -20285,6 +20379,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info* game)
   }
 
   LibretroHost::s_game_loaded = true;
+  LibretroHost::s_sync_options_display_pending = true;
 
   LibretroHost::s_save_state_buffer.resize(System::GetMaxSaveStateSize(g_settings.cpu_enable_8mb_ram));
 
