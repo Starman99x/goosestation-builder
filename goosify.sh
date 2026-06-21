@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Patch: 7d1996827022cc557cc26539c071dd3a54e1809b → GooseStation 0.6.6 WORKING
+# Patch: 7d1996827022cc557cc26539c071dd3a54e1809b → GooseStation 0.6.7 WORKING
 # M = smart ed (indent→s, del→d, add→a), A = copy file, D = rm
 set -e
 echo 'GOOSIFYING...'
@@ -1796,6 +1796,15 @@ ed -s 'src/core/analog_controller.cpp' <<'PATCHEND'
 .
 wq
 PATCHEND
+# Modify: src/core/analog_controller.h
+ed -s 'src/core/analog_controller.h' <<'PATCHEND'
+81a
+
+  bool IsAnalogModeEnabled() const { return m_analog_mode; }
+  void ToggleAnalogMode() { ProcessAnalogModeToggle(); }
+.
+wq
+PATCHEND
 # Modify: src/core/bios.cpp
 ed -s 'src/core/bios.cpp' <<'PATCHEND'
 212s/^/  /
@@ -2158,6 +2167,47 @@ ed -s 'src/core/cpu_core.cpp' <<'PATCHEND'
 .
 wq
 PATCHEND
+# Modify: src/core/cpu_pgxp.cpp
+ed -s 'src/core/cpu_pgxp.cpp' <<'PATCHEND'
+214s/^                  //
+232,234d
+215,216d
+213d
+212a
+  // The vertex cache is a screen-position lookup accelerator that regenerates as draws re-execute, so
+  // it is excluded from the (runahead-only) memory state; only the RAM-coupled value array is kept.
+  return sizeof(g_state.pgxp_gpr) + sizeof(g_state.pgxp_cop0) + sizeof(g_state.pgxp_gte) +
+.
+206d
+205a
+  // s_force_save_pgxp_state covers frontend-driven runahead, where IsRunaheadEnabled() is false.
+  return (g_settings.gpu_pgxp_enable && (g_settings.IsRunaheadEnabled() || s_force_save_pgxp_state));
+.
+201a
+namespace {
+bool s_force_save_pgxp_state = false;
+}
+
+void CPU::PGXP::SetForceSavePGXPState(bool force)
+{
+  s_force_save_pgxp_state = force;
+}
+
+.
+wq
+PATCHEND
+# Modify: src/core/cpu_pgxp.h
+ed -s 'src/core/cpu_pgxp.h' <<'PATCHEND'
+15a
+
+/// Forces PGXP state into memory save states even when DuckStation's native runahead is off (e.g. when
+/// the libretro frontend drives runahead through serialize/unserialize). Without this, PGXP geometry
+/// precision is lost on every frontend runahead load.
+void SetForceSavePGXPState(bool force);
+.
+wq
+PATCHEND
+truncate -s -1 'src/core/cpu_pgxp.h'
 # Modify: src/core/cpu_recompiler_arm64.cpp
 ed -s 'src/core/cpu_recompiler_arm64.cpp' <<'PATCHEND'
 1825s/const //2
@@ -3991,7 +4041,7 @@ Event Update()
     return Event::None;
 
   const bool rules_live = s_enabled && !s_active.empty();
-  const bool generic_live = AnyGenericEnabled();
+  const bool generic_live = s_enabled && AnyGenericEnabled();
   if (!rules_live && !generic_live)
     return Event::None;
 
@@ -4980,6 +5030,13 @@ bool System::IsMemoryCardFastForwarding()
 }
 
 .
+4531a
+      // The runahead bridge's snapshot textures are sized to the VRAM render target; a resolution,
+      // MSAA, or other framebuffer-affecting change invalidates them. Drop them so the libretro
+      // bridge re-allocates at the new geometry on its next save (avoids a size-mismatch on load).
+      FreeRunaheadBridge();
+
+.
 3310a
   return true;
 }
@@ -5010,10 +5067,107 @@ bool System::LoadStateDataFromBuffer(std::span<const u8> data, u32 version, Erro
     GPU::UpdateDisplay(true);
 
 .
+2561a
+}
+
+// Dedicated, random-access memory-state ring for the libretro single-instance runahead bridge.
+// Kept separate from the rewind/runahead ring above so the two never contend for slots or lifetime.
+namespace {
+std::vector<System::MemorySaveState> s_runahead_bridge_states;
+size_t s_runahead_bridge_state_size = 0;
+} // namespace
+
+bool System::AllocateRunaheadBridgeSlots(u32 slots)
+{
+  const size_t required_size =
+    GetMaxMemorySaveStateSize(g_settings.cpu_enable_8mb_ram, CPU::PGXP::ShouldSavePGXPState());
+
+  if (s_runahead_bridge_states.size() == slots && s_runahead_bridge_state_size == required_size)
+    return true;
+
+  FreeRunaheadBridge();
+
+  s_runahead_bridge_states.resize(slots);
+  for (MemorySaveState& mss : s_runahead_bridge_states)
+  {
+    mss.state_size = 0;
+    mss.state_data.resize(required_size);
+  }
+
+  Error error;
+  if (!GPUBackend::AllocateMemorySaveStates(s_runahead_bridge_states, &error))
+  {
+    ERROR_LOG("Failed to allocate {} runahead bridge states: {}", slots, error.GetDescription());
+    FreeRunaheadBridge();
+    return false;
+  }
+
+  s_runahead_bridge_state_size = required_size;
+  return true;
+}
+
+bool System::SaveRunaheadBridgeSlot(u32 slot)
+{
+  if (slot >= s_runahead_bridge_states.size() || !IsValid())
+    return false;
+
+  SaveMemoryState(s_runahead_bridge_states[slot]);
+  return true;
+}
+
+bool System::LoadRunaheadBridgeSlot(u32 slot)
+{
+  if (slot >= s_runahead_bridge_states.size() || !IsValid() || s_runahead_bridge_states[slot].state_size == 0)
+    return false;
+
+  LoadMemoryState(s_runahead_bridge_states[slot], false);
+  return true;
+}
+
+void System::FreeRunaheadBridge()
+{
+  if (s_runahead_bridge_states.empty())
+  {
+    s_runahead_bridge_state_size = 0;
+    return;
+  }
+
+  std::vector<GPUTexture*> textures;
+  bool video_thread_synced = false;
+  for (MemorySaveState& mss : s_runahead_bridge_states)
+  {
+    if (mss.vram_texture && !video_thread_synced)
+    {
+      video_thread_synced = true;
+      VideoThread::SyncThread(true);
+    }
+    if (mss.vram_texture)
+      textures.push_back(mss.vram_texture.release());
+
+    mss.gpu_state_data.deallocate();
+    mss.gpu_state_size = 0;
+    mss.state_data.deallocate();
+    mss.state_size = 0;
+  }
+
+  if (!textures.empty())
+  {
+    VideoThread::RunOnThread([textures = std::move(textures)]() mutable {
+      for (GPUTexture* texture : textures)
+        delete texture;
+    });
+  }
+
+  s_runahead_bridge_states.clear();
+  s_runahead_bridge_state_size = 0;
+.
 2133d
 2132a
     ((is_duplicate_frame || (s_state.throttler_enabled && !s_state.optimal_frame_pacing &&
                              current_time > s_state.next_frame_time &&
+.
+1874a
+  FreeRunaheadBridge();
 .
 1774a
 #endif
@@ -5037,6 +5191,9 @@ bool System::LoadStateDataFromBuffer(std::span<const u8> data, u32 version, Erro
   return nullptr;
 #else
 .
+999a
+  FreeRunaheadBridge();
+.
 165a
 
 #ifdef __LIBRETRO__
@@ -5056,6 +5213,17 @@ wq
 PATCHEND
 # Modify: src/core/system.h
 ed -s 'src/core/system.h' <<'PATCHEND'
+463a
+/// Fast-savestate bridge for the libretro single-instance runahead path. Provides a dedicated,
+/// randomly-addressable ring of in-memory states (GPU texture VRAM snapshots, no readback) so the
+/// frontend's per-frame serialize/unserialize can avoid the full flat-buffer state. Slot indices
+/// are managed by the caller; the state never leaves this address space.
+bool AllocateRunaheadBridgeSlots(u32 slots);
+bool SaveRunaheadBridgeSlot(u32 slot);
+bool LoadRunaheadBridgeSlot(u32 slot);
+void FreeRunaheadBridge();
+
+.
 438a
 #endif
 .
@@ -14233,7 +14401,6 @@ cat > 'src/goosestation-libretro/main.cpp' <<'PATCHEND'
 #include <ctime>
 #include "version.h"
 
-#include "core/achievements.h"
 #include "core/bus.h"
 #include "core/cheats.h"
 #include "core/controller.h"
@@ -14242,6 +14409,7 @@ cat > 'src/goosestation-libretro/main.cpp' <<'PATCHEND'
 #include "core/performance_counters.h"
 #include "core/cpu_code_cache.h"
 #include "core/cpu_core.h"
+#include "core/cpu_pgxp.h"
 #include "util/page_fault_handler.h"
 #include "core/timing_event.h"
 #include "core/fullscreenui.h"
@@ -14362,13 +14530,21 @@ namespace LibretroHost {
 static bool s_system_initialized = false;
 static bool s_core_initialized = false;
 static bool s_game_loaded = false;
-// RetroArch drops SET_CORE_OPTIONS_DISPLAY calls made during retro_load_game (the options menu
-// isn't built yet), so a per-game controller override leaves stale options shown. Re-issue the
-// visibility refresh on the first retro_run frame after load, when the menu exists.
+// Refresh core-option visibility on the first retro_run frame after a game loads.
 static bool s_sync_options_display_pending = false;
 static ConsoleRegion s_console_region = ConsoleRegion::NTSC_U;
 static bool s_frame_done = false;
 static bool s_shutdown_requested = false;
+// Core-driven run-ahead (replay-on-input-change). Replaces the frontend's run-ahead when > 0.
+static u32 s_internal_runahead_frames = 0;
+static bool s_internal_runahead_analog = false;  // also replay on analog-stick changes
+static bool s_ra_runahead_conflict = false;      // frontend run-ahead/rewind seen while internal is on
+// Live mirror of the DualShock analog-mode state for the "Analog Enabled" menu option (-1 = unsynced).
+static int s_analog_enabled_last = -1;
+static u32 s_ir_ring_head = 0;     // next memory-state slot to write (FIFO over the bridge ring)
+static u32 s_ir_ring_count = 0;    // number of valid states currently held
+static u32 s_ir_input_digest = 0;  // hash of the previous frame's digital input
+static bool s_ir_have_digest = false;
 static bool s_supports_input_bitmasks = false;
 
 enum class LightgunMouseAction : u8 { None, Trigger, ShootOffscreen, A, B, Start, Back };
@@ -14515,7 +14691,9 @@ static bool SetupDeko3DHWRender();
 static void RETRO_CALLCONV Deko3DHWContextReset();
 static void RETRO_CALLCONV Deko3DHWContextDestroy();
 #endif
-static void PushAudioSamples();
+static void PushAudioSamples(bool forward = true);
+static void ExecuteWithInternalRunahead();
+static void SyncAnalogModeOption();
 static void RETRO_CALLCONV HWContextReset();
 static void RETRO_CALLCONV HWContextDestroy();
 static bool SetupHWRender();
@@ -14537,11 +14715,24 @@ static float GetHardwareFrameRate()
   return static_cast<float>(pal ? 53203425.0 / (3406.0 * 314.0) : 53693175.0 / (3413.0 * 263.0));
 }
 
+// Per-frame audio/video gating mask. RetroArch clears the VIDEO and/or AUDIO bits for frames
+// it runs but never shows the user (runahead's look-ahead frames, frame-delay, fast-forward
+// skips), letting the core skip presentation and audio output for those frames. Defaults to
+// fully enabled when the frontend doesn't implement the query (the call leaves the value
+// untouched and returns false).
+static int QueryAudioVideoEnable()
+{
+  int mask = RETRO_AV_ENABLE_VIDEO | RETRO_AV_ENABLE_AUDIO;
+  if (s_environment_callback)
+    s_environment_callback(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &mask);
+  return mask;
+}
+
 } // namespace LibretroHost
 
 // Defined in the Trainer namespace below; forward-declared so UpdateVariables can push the
 // controller-hotkey core option into it.
-namespace Trainer { void SetPadHotkeys(bool enabled); }
+namespace Trainer { void SetPadHotkeys(bool enabled); static void ShowMessage(const char* text); }
 
 static void LibretroLog(retro_log_level level, const char* fmt, ...);
 
@@ -14587,6 +14778,7 @@ static bool PerformDeferredBoot()
   LibretroHost::s_deferred_boot_pending = false;
   LibretroHost::s_deferred_boot_path.clear();
   LibretroHost::s_game_loaded = true;
+  LibretroHost::s_analog_enabled_last = -1; // re-sync the Analog Enabled option to this game's boot state
   LibretroHost::s_sync_options_display_pending = true;
 
   LibretroHost::s_save_state_buffer.resize(System::GetMaxSaveStateSize(g_settings.cpu_enable_8mb_ram));
@@ -15779,7 +15971,16 @@ void LibretroHost::UpdateControllers()
         if (match)
         {
           s_analog_combo_active[port] = true;
-          controller->SetBindState(static_cast<u32>(AnalogController::Button::Analog), 1.0f);
+          auto* analog = static_cast<AnalogController*>(controller);
+          const bool was_on = analog->IsAnalogModeEnabled();
+          analog->ToggleAnalogMode(); // flips digital/analog now, respecting any game-imposed lock
+          const bool now_on = analog->IsAnalogModeEnabled();
+          if (now_on != was_on)
+          {
+            char buf[48];
+            std::snprintf(buf, sizeof(buf), "DualShock analog: %s", now_on ? "ON" : "OFF");
+            Trainer::ShowMessage(buf);
+          }
         }
       }
       else
@@ -15940,6 +16141,22 @@ void LibretroHost::UpdateVariables(bool force)
 
   if (GetVariable("goosestation_load_devices_from_save_states", &value))
     si.SetBoolValue("Main", "LoadDevicesFromSaveStates", std::strcmp(value, "true") == 0);
+
+  if (GetVariable("goosestation_internal_runahead", &value))
+  {
+    const u32 frames = (std::strcmp(value, "Disabled") == 0) ? 0u : static_cast<u32>(std::atoi(value));
+    if (frames != LibretroHost::s_internal_runahead_frames)
+    {
+      // Frame count changed: the ring slot indices no longer line up, so drop the held history.
+      LibretroHost::s_internal_runahead_frames = frames;
+      LibretroHost::s_ir_ring_count = 0;
+      LibretroHost::s_ir_ring_head = 0;
+      LibretroHost::s_ir_have_digest = false;
+    }
+  }
+
+  if (GetVariable("goosestation_internal_runahead_analog", &value))
+    LibretroHost::s_internal_runahead_analog = (std::strcmp(value, "true") == 0);
 
   // Skip engine/trainer are GooseStation features, not DuckStation settings; toggle them
   // directly. UpdateVariables runs every retro_run, so these stay live without a restart.
@@ -16663,6 +16880,9 @@ bool LibretroHost::SetupDeko3DHWRender()
 void RETRO_CALLCONV LibretroHost::Deko3DHWContextDestroy()
 {
   LibretroLog(RETRO_LOG_INFO, "[GooseStation] Deko3D HW context destroy\n");
+  // Release the runahead bridge's GPU textures while the device is still alive (see HWContextDestroy).
+  if (g_gpu_device)
+    System::FreeRunaheadBridge();
   s_deko3d_iface = nullptr;
   s_hw_context_valid = false;
 }
@@ -16881,7 +17101,7 @@ void LibretroHost::PushDeko3DVideoFrame()
 }
 #endif
 
-void LibretroHost::PushAudioSamples()
+void LibretroHost::PushAudioSamples(bool forward)
 {
   if (!s_audio_sample_batch_callback)
     return;
@@ -16894,9 +17114,175 @@ void LibretroHost::PushAudioSamples()
   const u32 frames_to_read = std::min(available, AUDIO_BUFFER_MAX_FRAMES);
   s_audio_buffer.resize(frames_to_read * 2); // stereo
 
+  // Always drain so the ring stays balanced with one frame's production per step; on a
+  // hidden frame (forward == false) the samples are discarded rather than handed to the
+  // frontend, otherwise the look-ahead audio would replay as a backlog on the next visible frame.
   const u32 frames_read = stream.DrainSamples(s_audio_buffer.data(), frames_to_read);
-  if (frames_read > 0)
+  if (forward && frames_read > 0)
     s_audio_sample_batch_callback(s_audio_buffer.data(), frames_read);
+}
+
+// Core-driven run-ahead. Mirrors DuckStation's native run-ahead (replay-on-input-change) inside the
+// libretro frame loop, using the fast in-memory bridge ring. A held input costs one emulated frame;
+// the multi-frame re-simulation fires only on the press/release edge — far cheaper than the frontend's
+// re-simulate-every-frame run-ahead. Falls back to a plain frame on any allocation/history issue.
+void LibretroHost::ExecuteWithInternalRunahead()
+{
+  const u32 frames = s_internal_runahead_frames;
+  if (frames == 0)
+  {
+    System::Execute();
+    return;
+  }
+
+  // Ring holds frames+1 states (including the current one) so the oldest is a full `frames` back —
+  // re-simulating from it applies the input `frames` frames early. The snapshots must carry PGXP
+  // precision; size and allocate the ring before saving.
+  const u32 cap = frames + 1;
+  CPU::PGXP::SetForceSavePGXPState(true);
+  if (!System::AllocateRunaheadBridgeSlots(cap))
+  {
+    System::Execute();
+    return;
+  }
+
+  const auto step_one_frame = []() {
+    s_frame_done = false;
+    s_shutdown_requested = false;
+    if (System::IsPaused())
+      System::PauseSystem(false);
+    System::Execute();
+  };
+  const auto save_to_ring = [cap]() {
+    if (System::SaveRunaheadBridgeSlot(s_ir_ring_head))
+    {
+      s_ir_ring_head = (s_ir_ring_head + 1) % cap;
+      if (s_ir_ring_count < cap)
+        s_ir_ring_count++;
+    }
+  };
+
+  // Hash this frame's input. Digital buttons always count; analog axes only when enabled (and coarsely
+  // quantized so stick drift/noise doesn't trigger a replay every frame). Matches DuckStation's
+  // analog-off-by-default behaviour.
+  u32 digest = 2166136261u;
+  if (s_input_state_callback)
+  {
+    for (u32 port = 0; port < NUM_CONTROLLER_AND_CARD_PORTS; port++)
+    {
+      if (!System::GetController(port))
+        continue;
+      const u16 mask = static_cast<u16>(s_input_state_callback(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_MASK));
+      digest = (digest ^ mask) * 16777619u;
+
+      if (s_internal_runahead_analog)
+      {
+        static constexpr u32 axes[4][2] = {
+          {RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X},
+          {RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y},
+          {RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X},
+          {RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y},
+        };
+        for (const auto& a : axes)
+        {
+          const s16 v = static_cast<s16>(s_input_state_callback(port, RETRO_DEVICE_ANALOG, a[0], a[1]));
+          const u16 q = static_cast<u16>(v >> 12); // ~16 buckets; small drift stays in bucket 0
+          digest = (digest ^ q) * 16777619u;
+        }
+      }
+    }
+  }
+  const bool input_changed = s_ir_have_digest && (digest != s_ir_input_digest);
+  s_ir_input_digest = digest;
+  s_ir_have_digest = true;
+
+  if (input_changed && s_ir_ring_count > 0)
+  {
+    // Rewind to the oldest held state and re-simulate forward with the new input applied throughout,
+    // so its on-screen effect lands ~frames earlier. Muted and unpresented until caught up.
+    const u32 replay_count = s_ir_ring_count;
+    const u32 oldest = (s_ir_ring_head + cap - s_ir_ring_count) % cap;
+    if (System::LoadRunaheadBridgeSlot(oldest))
+    {
+      s_ir_ring_head = 0;
+      s_ir_ring_count = 0;
+      // Re-run frames are replays of already-output audio, so mute them — except the last (newest)
+      // frame, which is this displayed frame's fresh audio. Without this, spamming input (a replay
+      // every frame) would mute audio every frame.
+      SPU::SetAudioOutputMuted(true);
+      for (u32 i = 0; i < replay_count; i++)
+      {
+        if (i + 1 == replay_count)
+          SPU::SetAudioOutputMuted(false);
+        step_one_frame();
+        save_to_ring();
+      }
+      SPU::SetAudioOutputMuted(false);
+      return;
+    }
+    // Stale/empty history (e.g. after a game or resolution change) — reset and run normally.
+    s_ir_ring_head = 0;
+    s_ir_ring_count = 0;
+  }
+
+  step_one_frame();
+  save_to_ring();
+}
+
+// Bidirectional sync between the "Analog Enabled" core option and the live DualShock analog state, so
+// the menu both shows the current mode and can flip it (an alternative to the toggle combo). On the
+// first sync of a session the option reflects the controller's boot state rather than imposing one.
+void LibretroHost::SyncAnalogModeOption()
+{
+  if (!System::IsValid())
+    return;
+
+  AnalogController* first = nullptr;
+  for (u32 port = 0; port < NUM_CONTROLLER_AND_CARD_PORTS; port++)
+  {
+    Controller* c = System::GetController(port);
+    if (c && c->GetType() == ControllerType::AnalogController)
+    {
+      first = static_cast<AnalogController*>(c);
+      break;
+    }
+  }
+  if (!first)
+    return;
+
+  const char* val = nullptr;
+  if (!GetVariable("goosestation_analog_enabled", &val))
+    return;
+  const int opt = (std::strcmp(val, "Enabled") == 0) ? 1 : 0;
+  const int actual = first->IsAnalogModeEnabled() ? 1 : 0;
+
+  // Track the MENU value (not the controller state) so a stale GET_VARIABLE — which happens when the
+  // frontend ignores SET_VARIABLE — is never mistaken for a user change. A user change is applied
+  // (no-op where already matching, so it can't fight the combo); the live-state push is best-effort.
+  const bool first_sync = (s_analog_enabled_last < 0);
+  const bool user_changed = !first_sync && (opt != s_analog_enabled_last);
+  s_analog_enabled_last = opt;
+
+  if (user_changed)
+  {
+    for (u32 port = 0; port < NUM_CONTROLLER_AND_CARD_PORTS; port++)
+    {
+      Controller* c = System::GetController(port);
+      if (c && c->GetType() == ControllerType::AnalogController)
+      {
+        auto* a = static_cast<AnalogController*>(c);
+        if ((a->IsAnalogModeEnabled() ? 1 : 0) != opt)
+          a->ToggleAnalogMode();
+      }
+    }
+  }
+
+  // Best-effort: reflect the live mode into the menu. No-op (harmless) if the frontend ignores it.
+  if (actual != opt)
+  {
+    retro_variable var = {"goosestation_analog_enabled", actual ? "Enabled" : "Disabled"};
+    s_environment_callback(RETRO_ENVIRONMENT_SET_VARIABLE, &var);
+  }
 }
 
 // =============================================================================
@@ -17098,6 +17484,11 @@ void RETRO_CALLCONV LibretroHost::HWContextDestroy()
   s_hw_context_valid = false;
 
   DestroyDisplayGLResources();
+
+  // Release the runahead bridge's GPU textures while the device is still alive; the backend is torn
+  // down below but the system stays valid, so the bridge would otherwise be freed against a dead device.
+  if (g_gpu_device)
+    System::FreeRunaheadBridge();
 
   if (g_gpu_device && System::IsValid())
   {
@@ -17400,6 +17791,10 @@ void RETRO_CALLCONV LibretroHost::VulkanHWContextDestroy()
   s_hw_context_valid = false;
 
   DestroyVulkanPresentationImage();
+
+  // Release the runahead bridge's GPU textures while the device is still alive (see HWContextDestroy).
+  if (g_gpu_device)
+    System::FreeRunaheadBridge();
 
   if (g_gpu_device && System::IsValid())
   {
@@ -18014,7 +18409,7 @@ static void KeyboardEvent(bool down, unsigned keycode, uint32_t /*character*/, u
 // button fires once. Called once per frame from retro_run, after input is polled.
 static void PollController()
 {
-  if (!s_pad_hotkeys || !s_input_state_callback)
+  if (!s_pad_hotkeys || !SkipEngine::IsEnabled() || !s_input_state_callback)
   {
     s_pad_prev = 0;
     return;
@@ -18206,6 +18601,24 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "false"
     },
     {
+      "goosestation_internal_runahead", "Internal Run-Ahead (Latency)", "Internal Run-Ahead",
+      "Core's own run-ahead: re-simulates only when input changes (RetroArch's re-simulates every "
+      "frame). Use INSTEAD of RetroArch's Run-Ahead — turn the frontend's Run-Ahead OFF. Disabled by "
+      "default.",
+      nullptr, "system",
+      {{"Disabled", "Disabled"}, {"1", "1 Frame"}, {"2", "2 Frames"}, {"3", "3 Frames"}, {"4", "4 Frames"},
+       {"5", "5 Frames"}, {nullptr, nullptr}},
+      "Disabled"
+    },
+    {
+      "goosestation_internal_runahead_analog", "Internal Run-Ahead for Analog", "Run-Ahead Analog",
+      "Also reduce latency for analog-stick input. Off by default because a moving stick re-simulates "
+      "every frame (like RetroArch's run-ahead).",
+      nullptr, "system",
+      {{"false", "Disabled"}, {"true", "Enabled"}, {nullptr, nullptr}},
+      "false"
+    },
+    {
       "goosestation_skip_engine", "Skip Engine", "Skip Engine",
       "Automatically fast-forward through loading screens and transition animations using per-game skip rules. Disabled by default.",
       nullptr, "skip",
@@ -18241,7 +18654,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "false"
     },
     {
-      "goosestation_skip_memory_card", "Skip Memory Card Access", "Skip Card Access",
+      "goosestation_skip_memory_card", "Skip Memory Card Access", "Memcard Skip",
       "Skips through the slow memory card save/load wait when no input is being given. "
       "Game-agnostic, no per-game rule needed. Disabled by default.",
       nullptr, "skip",
@@ -18668,6 +19081,15 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       nullptr, "input",
       {{"true", "Enabled"}, {"false", "Disabled"}, {nullptr, nullptr}},
       "true"
+    },
+    {
+      "goosestation_analog_enabled", "Analog Enabled (Live)", "Analog Enabled",
+      "Current DualShock analog mode — shows the live state and lets you flip it from the menu (an "
+      "alternative to the toggle combo). Unlike Force Analog on Reset, this is the runtime mode, not a "
+      "boot setting.",
+      nullptr, "input",
+      {{"Enabled", "Enabled"}, {"Disabled", "Disabled"}, {nullptr, nullptr}},
+      "Enabled"
     },
     {
       "goosestation_analog_dpad_in_digital", "D-Pad on Left Stick in Digital Mode", "D-Pad on Stick",
@@ -19577,6 +19999,15 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
     opt.visible = is_hw;
     s_environment_callback(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &opt);
 
+    // Analog run-ahead sub-option: only meaningful when internal run-ahead is enabled.
+    {
+      const char* ir_val = nullptr;
+      GetVariable("goosestation_internal_runahead", &ir_val);
+      opt.key = "goosestation_internal_runahead_analog";
+      opt.visible = ir_val && (std::strcmp(ir_val, "Disabled") != 0);
+      s_environment_callback(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &opt);
+    }
+
     // Controller-type visibility: core option is the sole authority.
     const char* p1_val = nullptr;
     const char* p2_val = nullptr;
@@ -19603,6 +20034,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
     static const char* dualshock_keys[] = {
       "goosestation_analog_toggle_combo",
       "goosestation_analog_force_on_reset",
+      "goosestation_analog_enabled",
       "goosestation_analog_dpad_in_digital",
       "goosestation_analog_shoulder_buttons",
       "goosestation_analog_trigger_buttons",
@@ -19763,11 +20195,39 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       s_environment_callback(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &opt);
     }
 
-    // Aggressive CD skip is a sub-option of CD load skipping: only show it when that's enabled.
+    // The Skip Engine master toggle governs the whole category: when it's off, only the master
+    // switch itself stays visible.
+    const char* skip_engine_val = nullptr;
+    GetVariable("goosestation_skip_engine", &skip_engine_val);
+    const bool skip_on = skip_engine_val && (std::strcmp(skip_engine_val, "true") == 0);
+
+    static const char* skip_sub_keys[] = {
+      "goosestation_skip_trainer_controller",
+      "goosestation_skip_cd_loads",
+      "goosestation_skip_memory_card",
+      "goosestation_skip_notifications",
+    };
+    for (const char* key : skip_sub_keys)
+    {
+      opt.key = key;
+      opt.visible = skip_on;
+      s_environment_callback(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &opt);
+    }
+
+    // Per-game rule toggles share the category.
+    for (const std::string& rule_key : s_rule_option_keys)
+    {
+      opt.key = rule_key.c_str();
+      opt.visible = skip_on;
+      s_environment_callback(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &opt);
+    }
+
+    // Aggressive CD skip is a sub-option of CD load skipping: shown only when the master and CD
+    // load skipping are both on.
     const char* cd_skip_val = nullptr;
     GetVariable("goosestation_skip_cd_loads", &cd_skip_val);
     opt.key = "goosestation_skip_cd_loads_aggressive";
-    opt.visible = cd_skip_val && (std::strcmp(cd_skip_val, "true") == 0);
+    opt.visible = skip_on && cd_skip_val && (std::strcmp(cd_skip_val, "true") == 0);
     s_environment_callback(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &opt);
 
     return true;
@@ -20054,6 +20514,7 @@ RETRO_API void retro_reset(void)
 {
   if (System::IsValid())
     System::ResetSystem();
+  LibretroHost::s_analog_enabled_last = -1; // analog mode resets with the console; re-sync the option
 }
 
 RETRO_API void retro_run(void)
@@ -20098,8 +20559,23 @@ RETRO_API void retro_run(void)
     if (LibretroHost::s_update_options_display)
       LibretroHost::s_update_options_display();
   }
+
+  // Internal Run-Ahead and the frontend's run-ahead/rewind both drive per-frame save states and can't
+  // run together; if the frontend's was detected (in retro_serialize), warn and switch ours back off.
+  if (LibretroHost::s_ra_runahead_conflict)
+  {
+    LibretroHost::s_ra_runahead_conflict = false;
+    LibretroHost::s_internal_runahead_frames = 0;
+    LibretroHost::s_ir_ring_count = 0;
+    LibretroHost::s_ir_ring_head = 0;
+    LibretroHost::s_ir_have_digest = false;
+    retro_variable var = {"goosestation_internal_runahead", "Disabled"};
+    s_environment_callback(RETRO_ENVIRONMENT_SET_VARIABLE, &var);
+    Trainer::ShowMessage("Can't enable Internal Run-Ahead: disable RetroArch Run-Ahead/Rewind first");
+  }
   LibretroHost::UpdateControllers();
   Trainer::PollController(); // controller-chord trainer hotkeys (reads the just-polled input)
+  LibretroHost::SyncAnalogModeOption();
 
   LibretroHost::s_frame_done = false;
   LibretroHost::s_shutdown_requested = false;
@@ -20107,7 +20583,7 @@ RETRO_API void retro_run(void)
   if (System::IsPaused())
     System::PauseSystem(false);
 
-  System::Execute();
+  LibretroHost::ExecuteWithInternalRunahead();
   SkipTrainer::Update();
   Trainer::DrawReport();
 
@@ -20133,6 +20609,11 @@ RETRO_API void retro_run(void)
       skip_guard++;
     }
     SPU::SetAudioOutputMuted(false);
+
+    // The skip advanced frames the run-ahead ring never recorded; drop the stale history so the next
+    // input edge doesn't rewind across the skipped region.
+    LibretroHost::s_ir_ring_count = 0;
+    LibretroHost::s_ir_have_digest = false;
 
     // Chunked generic skips (e.g. memory card) re-engage every few frames; don't spam the OSD.
     if (SkipEngine::ShouldAnnounceLastSkip())
@@ -20196,21 +20677,33 @@ RETRO_API void retro_run(void)
     }
   }
 
+  // Runahead/frame-delay gating: on a hidden frame the frontend discards the output, so skip
+  // the present (GPU readback or HW blit) entirely and signal a duplicate frame, and discard
+  // rather than forward this frame's audio. Emulation (System::Execute above) still ran in full.
+  const int av_mask = LibretroHost::QueryAudioVideoEnable();
+  const bool video_enabled = (av_mask & RETRO_AV_ENABLE_VIDEO) != 0;
+  const bool audio_enabled = (av_mask & RETRO_AV_ENABLE_AUDIO) != 0;
+
+  if (!video_enabled)
+  {
+    if (s_video_refresh_callback)
+      s_video_refresh_callback(NULL, LibretroHost::s_last_geometry_width ? LibretroHost::s_last_geometry_width : 320,
+                               LibretroHost::s_last_geometry_height ? LibretroHost::s_last_geometry_height : 240, 0);
+  }
   // Deko3D HW-direct present first: s_hw_render_enabled is true for this path
   // too (so SET_GEOMETRY / av_info / OnSettingsReloaded branches see HW state),
   // but the dispatch target is libretro_deko3d set_image, NOT PushHWVideoFrame
   // (which is the GL HW push and would crash without a GL context).
 #ifdef __SWITCH__
-  if (g_gpu_device && g_gpu_device->GetRenderAPI() == RenderAPI::Deko3D)
+  else if (g_gpu_device && g_gpu_device->GetRenderAPI() == RenderAPI::Deko3D)
   {
     if (LibretroHost::s_deko3d_hw_path_enabled)
       LibretroHost::PushDeko3DHWVideoFrame();
     else
       LibretroHost::PushDeko3DVideoFrame();
   }
-  else
 #endif
-  if (LibretroHost::s_hw_render_enabled)
+  else if (LibretroHost::s_hw_render_enabled)
   {
 #ifdef ENABLE_VULKAN
     if (LibretroHost::s_using_vulkan_renderer)
@@ -20222,13 +20715,19 @@ RETRO_API void retro_run(void)
   else
     LibretroHost::PushVideoFrame();
 
-  LibretroHost::PushAudioSamples();
+  LibretroHost::PushAudioSamples(audio_enabled);
 }
 
 RETRO_API bool retro_load_game(const struct retro_game_info* game)
 {
   if (!LibretroHost::s_core_initialized)
     return false;
+
+  // Opt in to the frontend's achievements client. Console RAM is published through
+  // retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM); the frontend evaluates triggers itself.
+  // Must be declared before the first retro_run.
+  bool supports_achievements = true;
+  s_environment_callback(RETRO_ENVIRONMENT_SET_SUPPORT_ACHIEVEMENTS, &supports_achievements);
 
   const char* game_path = (game && game->path) ? game->path : nullptr;
 
@@ -20379,6 +20878,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info* game)
   }
 
   LibretroHost::s_game_loaded = true;
+  LibretroHost::s_analog_enabled_last = -1; // re-sync the Analog Enabled option to this game's boot state
   LibretroHost::s_sync_options_display_pending = true;
 
   LibretroHost::s_save_state_buffer.resize(System::GetMaxSaveStateSize(g_settings.cpu_enable_8mb_ram));
@@ -20433,6 +20933,36 @@ RETRO_API unsigned retro_get_region(void)
 // Save state support
 // =============================================================================
 
+// Single-instance runahead fast-state bridge.
+//
+// During runahead the frontend serializes and unserializes every displayed frame. The full flat
+// state is ~4.3MB and, on the hardware renderer, forces a GPU->CPU VRAM readback each time. When the
+// frontend reports RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE — the state stays in this address
+// space and is never written to disk or the network — we instead stash a fast in-memory state
+// (VRAM kept on the GPU, no readback) in a small ring and hand the frontend a tiny token. Disk,
+// netplay, and second-instance saves keep using the full portable state.
+namespace {
+constexpr u32 RUNAHEAD_BRIDGE_SLOTS = 4;
+constexpr u32 RUNAHEAD_BRIDGE_MAGIC = 0x52487347u; // "GsHR"
+struct RunaheadBridgeToken
+{
+  u32 magic;
+  u32 slot;
+  u32 generation;
+};
+u32 s_runahead_bridge_counter = 0;
+u32 s_runahead_bridge_slot_gen[RUNAHEAD_BRIDGE_SLOTS] = {};
+
+retro_savestate_context QuerySavestateContext()
+{
+  // Defaults to NORMAL (full portable state) when the frontend doesn't implement the query.
+  int ctx = RETRO_SAVESTATE_CONTEXT_NORMAL;
+  if (s_environment_callback)
+    s_environment_callback(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &ctx);
+  return static_cast<retro_savestate_context>(ctx);
+}
+} // namespace
+
 RETRO_API size_t retro_serialize_size(void)
 {
   return System::GetMaxSaveStateSize(g_settings.cpu_enable_8mb_ram);
@@ -20442,6 +20972,41 @@ RETRO_API bool retro_serialize(void* data, size_t size)
 {
   if (!System::IsValid())
     return false;
+
+  const retro_savestate_context ctx = QuerySavestateContext();
+
+  // The core's own run-ahead can't coexist with the frontend's per-frame save-state features (its
+  // run-ahead/rewind). Seeing one while ours is on means the user left both on — flag it so retro_run
+  // can warn and turn ours back off.
+  if (LibretroHost::s_internal_runahead_frames > 0 && ctx == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE)
+    LibretroHost::s_ra_runahead_conflict = true;
+
+  // Frontend single-instance run-ahead: back its per-frame state with a fast in-memory snapshot. Always
+  // on (it only triggers in that context). Skipped while the core's own run-ahead owns the bridge ring.
+  if (LibretroHost::s_internal_runahead_frames == 0 && ctx == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE &&
+      size >= sizeof(RunaheadBridgeToken))
+  {
+    // PGXP keeps per-frame high-precision geometry that DuckStation only serializes for its own native
+    // runahead. Opt in before sizing the slots so the snapshot includes it; otherwise every frontend
+    // runahead load drops it and upscaled geometry jitters.
+    CPU::PGXP::SetForceSavePGXPState(true);
+
+    if (System::AllocateRunaheadBridgeSlots(RUNAHEAD_BRIDGE_SLOTS))
+    {
+      // Monotonic generation tags each save; unserialize checks it against the slot's last write so a
+      // recycled (or post-teardown) slot is rejected rather than restored. Counter wrap is harmless.
+      const u32 generation = ++s_runahead_bridge_counter;
+      const u32 slot = generation % RUNAHEAD_BRIDGE_SLOTS;
+      if (System::SaveRunaheadBridgeSlot(slot))
+      {
+        s_runahead_bridge_slot_gen[slot] = generation;
+        const RunaheadBridgeToken token{RUNAHEAD_BRIDGE_MAGIC, slot, generation};
+        std::memcpy(data, &token, sizeof(token));
+        return true;
+      }
+    }
+    // Bridge unavailable — fall through to the full state.
+  }
 
   size_t state_size = 0;
   Error error;
@@ -20458,6 +21023,26 @@ RETRO_API bool retro_unserialize(const void* data, size_t size)
 {
   if (!System::IsValid())
     return false;
+
+  if (size >= sizeof(RunaheadBridgeToken))
+  {
+    RunaheadBridgeToken token;
+    std::memcpy(&token, data, sizeof(token));
+    if (token.magic == RUNAHEAD_BRIDGE_MAGIC)
+    {
+      if (token.slot < RUNAHEAD_BRIDGE_SLOTS && s_runahead_bridge_slot_gen[token.slot] == token.generation &&
+          System::LoadRunaheadBridgeSlot(token.slot))
+      {
+        return true;
+      }
+
+      // The referenced in-memory state is gone (ring recycled, or freed by a renderer switch).
+      // Report failure so the frontend resyncs rather than restoring stale state.
+      LibretroLog(RETRO_LOG_WARN, "[GooseStation] Stale runahead bridge token (slot %u gen %u)\n", token.slot,
+                  token.generation);
+      return false;
+    }
+  }
 
   Error error;
   if (!System::LoadStateDataFromBuffer(std::span<const u8>(static_cast<const u8*>(data), size),
@@ -20479,7 +21064,7 @@ RETRO_API void* retro_get_memory_data(unsigned id)
   switch (id)
   {
     case RETRO_MEMORY_SYSTEM_RAM:
-      return Bus::g_ram;
+      return Bus::g_unprotected_ram;
     default:
       return nullptr;
   }
@@ -20525,7 +21110,7 @@ mkdir -p 'src/goosestation-libretro'
 cat > 'src/goosestation-libretro/version.h' <<'PATCHEND'
 #pragma once
 
-#define GOOSESTATION_VERSION "0.6.6"
+#define GOOSESTATION_VERSION "0.6.7"
 
 // Short SHA of the upstream DuckStation commit this core was built against.
 // Injected at build time (-DGOOSE_UPSTREAM_ID); "dev" when built without it.
