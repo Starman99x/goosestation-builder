@@ -42,7 +42,7 @@ libglvnd`
 - First run builds cpuinfo (static, `-fPIC`) into `.cache/freebsd-<arch>/deps/`;
   everything else comes from `/usr/local`.
 - The `latest` pkg repository is recommended over `quarterly` to avoid stale
-  shaderc/spirv-cross.
+  shaderc/spirv-cross, or alternatively build spirv-cross through the ports system.
 
 ### Android
 - Android NDK (tested with r29). Auto-detected from `ANDROID_NDK`,
