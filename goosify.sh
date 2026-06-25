@@ -1902,6 +1902,24 @@ bool CDROM::IsPureDataLoadActive()
   }
 }
 
+const char* CDROM::GetDriveStateName()
+{
+  switch (s_state.drive_state)
+  {
+    case DriveState::Idle:                     return "Idle";
+    case DriveState::ShellOpening:             return "ShellOpening";
+    case DriveState::SeekingPhysical:          return "SeekingPhysical";
+    case DriveState::SeekingLogical:           return "SeekingLogical";
+    case DriveState::Reading:                  return "Reading";
+    case DriveState::Playing:                  return "Playing";
+    case DriveState::ChangingSession:          return "ChangingSession";
+    case DriveState::SpinningUp:               return "SpinningUp";
+    case DriveState::SeekingImplicit:          return "SeekingImplicit";
+    case DriveState::ChangingSpeedOrTOCRead:   return "ChangingSpeedOrTOCRead";
+    default:                                   return "?";
+  }
+}
+
 .
 38a
 #endif
@@ -1924,6 +1942,8 @@ ed -s 'src/core/cdrom.h' <<'PATCHEND'
 /// seeking, spinning up, or changing speed/reading the TOC) with no CD audio (CDDA) or XA
 /// streaming active. Game-agnostic; used by the skip engine to fast-forward load screens.
 bool IsPureDataLoadActive();
+/// Diagnostic: returns the current drive state as a string (e.g. "Reading", "Idle").
+const char* GetDriveStateName();
 
 .
 wq
@@ -3511,7 +3531,7 @@ bool s_enabled = false; // per-game rule gate; off until the core option turns i
 // the per-game rule gate above.
 bool s_skip_cd_loads = false;
 bool s_skip_memcard = false;
-bool s_cd_load_aggressive = false; // drop the rendering-scene filter from the CD-load detector
+u32 s_cd_load_niceness = 1; // 0 = skip everything; N = engage ≤N, disengage >N
 
 u32 s_frame = 0;
 u32 s_skip_start_frame = 0;
@@ -3557,13 +3577,10 @@ uint32_t Peek(uint32_t address, uint32_t num_bytes, void*)
 // (so brief background reads aren't accelerated), and ends once the predicate has been false
 // for grace consecutive frames or the hard frame cap trips. The machinery is universal; there
 // is no per-game data.
-
-// A real load screen submits almost no geometry; gameplay (even while streaming from disc, e.g.
-// a Crash Bandicoot bonus stage on a moving platform) keeps rendering a full scene. Above this
-// many primitives drawn in a frame we treat the screen as live gameplay and refuse to skip.
-constexpr u32 CD_LOAD_MAX_PRIMITIVES_PER_FRAME = 64;
-u32 s_prev_primitives = 0;     // GPU primitive counter at the previous Update()
-u32 s_primitives_this_frame = 0; // per-frame delta, recomputed once per Update()
+// Niceness: single threshold for both engage (≤ N) and disengage (> N).
+// 0 = skip everything (primitive filter bypassed entirely).
+u32 s_prev_primitives = 0;
+u32 s_primitives_this_frame = 0;
 
 bool AnyControllerInput()
 {
@@ -3576,19 +3593,14 @@ bool AnyControllerInput()
   return false;
 }
 
-// Pure data load: disc busy reading/seeking data sectors, no CD audio/XA, no MDEC (FMV) decode,
-// and the player isn't doing anything. Filtered mode additionally requires the screen to not be
-// rendering a live scene (so gameplay that streams from disc isn't skipped); aggressive mode
-// drops that filter — the original unfiltered behaviour, skips more but can over-reach.
 bool CdLoadActive()
 {
   if (!CDROM::IsPureDataLoadActive() || MDEC::IsActive() || AnyControllerInput())
     return false;
-  if (!s_cd_load_aggressive && s_primitives_this_frame > CD_LOAD_MAX_PRIMITIVES_PER_FRAME)
+  if (s_cd_load_niceness > 0 && s_primitives_this_frame > s_cd_load_niceness)
     return false;
   return true;
 }
-
 // Memory card save/load: a card data sector was read/written within the last few frames (the
 // window DuckStation's fast-forward setting keeps open — driven only by real ReadData/WriteData
 // access, not routine card-presence polling) and the player isn't doing anything.
@@ -3910,9 +3922,10 @@ void SetSkipMemoryCard(bool enabled)
   s_skip_memcard = enabled;
 }
 
-void SetCdLoadAggressive(bool enabled)
+
+void SetCdLoadNiceness(u32 niceness)
 {
-  s_cd_load_aggressive = enabled;
+  s_cd_load_niceness = niceness;
 }
 
 void SetRulesPath(const std::string& path)
@@ -4115,7 +4128,9 @@ Event Update()
           s_active_name = d.name;
           d.run = 0;
           d.idle = 0;
-          DEV_LOG("{} skip engaged @frame {} (prims/frame={})", d.name, s_frame, s_primitives_this_frame);
+          DEV_LOG("{} skip engaged @frame {} | prims={} drive={} mdec={} input={}",
+                   d.name, s_frame, s_primitives_this_frame,
+                   CDROM::GetDriveStateName(), MDEC::IsActive(), AnyControllerInput());
           return Event::Started;
         }
       }
@@ -4154,8 +4169,9 @@ Event Update()
       d.backed_off = true;
       d.idle = 0; // start counting idle frames toward clearing the backoff
     }
-    DEV_LOG("{} skip ended: skipped={} idle={} cap={} backed_off={}", d.name, skipped, d.idle, cap,
-            d.backed_off);
+    DEV_LOG("{} skip ended: skipped={} idle={} cap={} | prims={} drive={} mdec={} input={}",
+             d.name, skipped, d.idle, cap, s_primitives_this_frame,
+             CDROM::GetDriveStateName(), MDEC::IsActive(), AnyControllerInput());
     return EndSkip(cap);
   }
   return Event::None;
@@ -4214,10 +4230,10 @@ void SetSkipMemoryCard(bool enabled);
 /// Single user toggle for all skip OSD popups (per-game rules and the generic detectors).
 void SetShowNotifications(bool enabled);
 
-/// Aggressive CD skip: drop the "screen is not rendering a scene" filter from the CD-load
-/// detector (the original unfiltered behaviour). Only meaningful when CD-load skipping is on;
-/// skips more loads but can catch gameplay that streams from disc. Off by default.
-void SetCdLoadAggressive(bool enabled);
+/// CD load skip niceness: controls both when a skip starts and when it stops.
+/// 0 = skip everything. 1 = most conservative (starts at 0 prims, stops at 1).
+/// Higher = skips more. Only meaningful when CD load skipping is on. Default 1.
+void SetCdLoadNiceness(u32 niceness);
 
 enum class Event : u8
 {
@@ -4247,8 +4263,8 @@ u32 ActiveRuleCount();
 std::string ActiveRuleNameAt(u32 index);
 
 /// Live per-rule gate, independent of the YAML 'disabled:' tombstone. A disabled rule stays
-/// loaded but never starts a skip. Driven by the per-rule core options; resets to enabled on
-/// each game load. No-op if the index is out of range.
+/// loaded but never starts a skip. Driven by the per-rule core options, which are keyed per
+/// game serial, so the toggle persists per game. No-op if the index is out of range.
 void SetRuleEnabledAt(u32 index, bool enabled);
 
 /// Append a rule to the given serial's rule set (or update one in place if an identical
@@ -14517,7 +14533,7 @@ static retro_rumble_interface s_rumble_interface = {};
 static retro_core_option_v2_definition* s_static_option_defs = nullptr;
 static retro_core_option_v2_category* s_static_option_cats = nullptr;
 static std::vector<retro_core_option_v2_definition> s_dynamic_option_defs;
-static std::vector<std::string> s_rule_option_keys;    // "goosestation_skip_rule_<i>"
+static std::vector<std::string> s_rule_option_keys;    // "goosestation_skip_rule_<serial>_<i>"
 static std::vector<std::string> s_rule_option_labels;  // "Rule: <name>"
 static retro_core_options_v2 s_dynamic_core_options = {};
 
@@ -16012,15 +16028,27 @@ void LibretroHost::UpdateControllers()
 // Rebuild the core options set = the static base definitions plus one Enabled/Disabled toggle
 // per skip rule loaded for the current game, then (re)submit it. Called once at startup (no
 // game → base set only) and again on each game load so the per-rule toggles track the running
-// game. RetroArch preserves existing option values by key across re-sends; rule keys are reused
-// by index (goosestation_skip_rule_0, _1, …), and a game with fewer rules simply omits the
-// higher slots so they disappear from the menu.
+// game. RetroArch persists option values by key, so the keys are namespaced by game serial
+// ("goosestation_skip_rule_<serial>_<i>"): each game owns its slots, so a toggle for one game
+// never bleeds into another's same-index rule, and a game with fewer rules omits the higher
+// slots so they disappear from its menu.
 void LibretroHost::PushCoreOptions()
 {
   if (!s_environment_callback || !s_static_option_defs)
     return;
 
   const u32 rule_count = SkipEngine::ActiveRuleCount();
+
+  // Namespace the per-rule keys by the running game's serial so RetroArch's by-key value
+  // persistence stays scoped to that game. Sanitize to a key-safe ASCII token (option keys
+  // are conventionally [A-Za-z0-9_]); empty when no game is loaded.
+  std::string serial_token = System::GetGameSerial();
+  for (char& c : serial_token)
+  {
+    const bool keep = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+    if (!keep)
+      c = '_';
+  }
 
   // Build the dynamic strings first and reserve so later .c_str() pointers stay valid.
   s_rule_option_keys.clear();
@@ -16029,7 +16057,7 @@ void LibretroHost::PushCoreOptions()
   s_rule_option_labels.reserve(rule_count);
   for (u32 i = 0; i < rule_count; i++)
   {
-    s_rule_option_keys.push_back("goosestation_skip_rule_" + std::to_string(i));
+    s_rule_option_keys.push_back("goosestation_skip_rule_" + serial_token + "_" + std::to_string(i));
     const std::string name = SkipEngine::ActiveRuleNameAt(i);
     s_rule_option_labels.push_back(name.empty() ? ("Skip Rule " + std::to_string(i + 1))
                                                 : ("Rule: " + name));
@@ -16170,8 +16198,8 @@ void LibretroHost::UpdateVariables(bool force)
   if (GetVariable("goosestation_skip_cd_loads", &value))
     SkipEngine::SetSkipCdLoads(std::strcmp(value, "true") == 0);
 
-  if (GetVariable("goosestation_skip_cd_loads_aggressive", &value))
-    SkipEngine::SetCdLoadAggressive(std::strcmp(value, "true") == 0);
+  if (GetVariable("goosestation_skip_cd_load_niceness", &value))
+    SkipEngine::SetCdLoadNiceness(static_cast<u32>(std::strtoul(value, nullptr, 10)));
 
   if (GetVariable("goosestation_skip_notifications", &value))
     SkipEngine::SetShowNotifications(std::strcmp(value, "true") == 0);
@@ -16187,14 +16215,12 @@ void LibretroHost::UpdateVariables(bool force)
   }
 
   // Per-rule toggles (one core option per rule loaded for the running game; see PushCoreOptions).
-  for (const std::string& key : s_rule_option_keys)
+  // s_rule_option_keys is index-aligned with the active rule set, so the slot index is just the
+  // vector position — no need to parse it back out of the (serial-namespaced) key.
+  for (u32 i = 0; i < s_rule_option_keys.size(); i++)
   {
-    if (GetVariable(key.c_str(), &value))
-    {
-      // Key tail is the rule index: "goosestation_skip_rule_<i>".
-      const u32 idx = static_cast<u32>(std::strtoul(key.c_str() + std::strlen("goosestation_skip_rule_"), nullptr, 10));
-      SkipEngine::SetRuleEnabledAt(idx, std::strcmp(value, "true") == 0);
-    }
+    if (GetVariable(s_rule_option_keys[i].c_str(), &value))
+      SkipEngine::SetRuleEnabledAt(i, std::strcmp(value, "true") == 0);
   }
 
   // =====================================================================
@@ -18645,13 +18671,15 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "false"
     },
     {
-      "goosestation_skip_cd_loads_aggressive", "Aggressive CD Skip", "Aggressive CD Skip",
-      "Drops the 'screen not rendering' filter from CD load skipping, so any pure data read with no "
-      "input is skipped. Skips more loads, but may briefly fast-forward gameplay that streams from "
-      "disc (e.g. moving platforms). Only used when Skip CD Loading is enabled. Disabled by default.",
+      "goosestation_skip_cd_load_niceness", "CD Skip Sensitivity", "CD Skip Sensitivity",
+      "Controls how aggressively CD loads are skipped. Lower values stop sooner when the screen "
+      "shows activity (drawn primitive count). 0 = always skip, regardless of what's on screen. "
+      "Only used when Skip CD Loading is enabled. Default 1.",
       nullptr, "skip",
-      {{"false", "Disabled"}, {"true", "Enabled"}, {nullptr, nullptr}},
-      "false"
+      {{"0", "0 (Aggressive)"}, {"1", "1 (Default)"}, {"2", "2"}, {"4", "4"},
+       {"8", "8"}, {"16", "16"}, {"32", "32"}, {"64", "64"},
+       {nullptr, nullptr}},
+      "1"
     },
     {
       "goosestation_skip_memory_card", "Skip Memory Card Access", "Memcard Skip",
@@ -20222,11 +20250,10 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       s_environment_callback(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &opt);
     }
 
-    // Aggressive CD skip is a sub-option of CD load skipping: shown only when the master and CD
-    // load skipping are both on.
+    // CD skip sub-options: shown only when the master and CD load skipping are both on.
     const char* cd_skip_val = nullptr;
     GetVariable("goosestation_skip_cd_loads", &cd_skip_val);
-    opt.key = "goosestation_skip_cd_loads_aggressive";
+    opt.key = "goosestation_skip_cd_load_niceness";
     opt.visible = skip_on && cd_skip_val && (std::strcmp(cd_skip_val, "true") == 0);
     s_environment_callback(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY, &opt);
 
