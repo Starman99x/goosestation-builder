@@ -1,11 +1,12 @@
 # GooseStation libretro core builder.
 #
 
-UPSTREAM_COMMIT := e8938f06347e4837c32ef4c71c21cbd43245f244
+ROOT := $(abspath .)
+
+UPSTREAM_COMMIT := $(shell cat $(ROOT)/UPSTREAM_COMMIT)
+GOOSE_UPSTREAM_ID := $(shell cut -c1-7 $(ROOT)/UPSTREAM_COMMIT)
 
 UPSTREAM_URL := https://github.com/stenzek/duckstation/archive/$(UPSTREAM_COMMIT).tar.gz
-
-ROOT := $(abspath .)
 GOOSIFY := $(ROOT)/goosify.sh
 CACHE_DIR := $(ROOT)/.cache
 TARBALL := $(CACHE_DIR)/duckstation-$(UPSTREAM_COMMIT).tar.gz
@@ -36,6 +37,17 @@ LINUX_DEPS_DIR ?= $(LINUX_BUILD_DIR)/deps
 
 FREEBSD_BUILD_DIR ?= $(CACHE_DIR)/freebsd-$(HOST_ARCH)
 FREEBSD_DEPS_DIR ?= $(FREEBSD_BUILD_DIR)/deps
+# Compiler for native linux / linux-static: clang if present, else gcc.
+# Override: make linux LINUX_CC=gcc LINUX_CXX=g++
+ifeq ($(origin LINUX_CC),undefined)
+LINUX_CC := $(shell command -v clang >/dev/null 2>&1 && echo clang || echo gcc)
+endif
+ifeq ($(origin LINUX_CXX),undefined)
+LINUX_CXX := $(shell command -v clang++ >/dev/null 2>&1 && echo clang++ || echo g++)
+endif
+
+# Wipe a build dir if its cached compiler differs from the requested one.
+wipe_if_cc_changed = if [ -f "$(1)/CMakeCache.txt" ]; then cached=$$(sed -n 's/^CMAKE_CXX_COMPILER:[^=]*=//p' "$(1)/CMakeCache.txt"); have=$$(command -v "$$cached" 2>/dev/null || echo "$$cached"); want=$$(command -v $(LINUX_CXX) 2>/dev/null || echo $(LINUX_CXX)); [ -z "$$cached" ] || [ "$$have" = "$$want" ] || { echo "==> compiler changed ($$cached -> $(LINUX_CXX)); wiping $(1)"; rm -rf "$(1)"; }; fi
 
 MINGW_PREFIX ?= x86_64-w64-mingw32
 MINGW_BUILD_DIR ?= $(CACHE_DIR)/mingw
@@ -55,7 +67,7 @@ JOBS ?= $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 define install_info
 v=$$(sed -n 's/^#define GOOSESTATION_VERSION "\([^"]*\)".*/\1/p' $(SRC_DIR)/src/goosestation-libretro/version.h); \
 test -n "$$v" || { echo "ERROR: could not extract GOOSESTATION_VERSION from version.h"; exit 1; }; \
-sed "s/^display_version = .*/display_version = \"$$v\"/" $(ROOT)/goosestation_libretro.info > $(1)
+sed "s/^display_version = .*/display_version = \"$$v+$(GOOSE_UPSTREAM_ID)\"/" $(ROOT)/goosestation_libretro.info > $(1)
 endef
 
 .PHONY: all linux linux-unstripped linux-static linux-static-unstripped freebsd freebsd-unstripped android android-unstripped windows windows-unstripped macos macos-unstripped switch switch-retroarch clean distclean prepare help
@@ -74,16 +86,16 @@ help:
 	@echo "  windows-unstripped  same, keep debug symbols (.unstripped.dll)"
 	@echo "  macos               build stripped libretro core for macOS (native, requires Homebrew deps)"
 	@echo "  macos-unstripped    same, keep debug symbols (.unstripped.dylib)"
-	@echo "  switch              build static libretro archive for Nintendo Switch (devkitA64)"
-	@echo "  switch-retroarch    build per-core RetroArch NRO with goosestation core baked in"
-	@echo "  all                 stripped linux + android + windows"
+	@echo "  switch-lib          build static libretro archive for Nintendo Switch (devkitA64)"
+	@echo "  switch              build per-core RetroArch NRO with goosestation core baked in"
+	@echo "  all                 stripped linux + linux-static + android + windows + switch (macOS is Mac-host-only)"
 	@echo "  clean               remove build and dist dirs (keep fetched source)"
 	@echo "  distclean           remove everything, including fetched source"
 	@echo ""
 	@echo "Pinned:"
 	@echo "  DuckStation upstream: $(UPSTREAM_COMMIT)"
 
-all: linux android windows
+all: linux linux-static android windows switch
 
 prepare: $(SRC_DIR)/.goosified
 	@mkdir -p "$(DIST_DIR)" "$(CACHE_DIR)"
@@ -103,20 +115,25 @@ $(TARBALL):
 	@echo "==> Fetching upstream $(UPSTREAM_COMMIT)..."
 	@curl -fsSL $(UPSTREAM_URL) -o $@.tmp && mv $@.tmp $@
 
+# Re-patch whenever goosify.sh changes (stamp older than $(GOOSIFY)); a stale stamp must never mask an updated patch.
+# Goosify a throwaway staging tree, then rsync --checksum it into the persistent $(SRC_DIR): files whose
+# content changed get a fresh mtime, byte-identical files are skipped untouched. That gives the source tree
+# honest mtimes (tar restores archived ones, which run backwards and silently defeat CMake/make incrementals),
+# so a reverted patch rebuilds and an unchanged file does not. No build-dir wipe needed.
 $(SRC_DIR)/.goosified: $(GOOSIFY)
-	@if [ -f "$@" ]; then \
-		echo "(source already goosified, skipping fetch+patch)"; \
-	else \
-		rm -rf $(SRC_DIR); \
-		mkdir -p $(SRC_ROOT) $(CACHE_DIR); \
-		test -f "$(TARBALL)" || { echo "==> Fetching upstream $(UPSTREAM_COMMIT)..."; \
-			curl -fsSL $(UPSTREAM_URL) -o $(TARBALL).tmp && mv $(TARBALL).tmp $(TARBALL); }; \
-		echo "==> Extracting upstream from cached tarball..."; \
-		tar -xzf $(TARBALL) -C $(SRC_ROOT); \
-		echo "==> Goosifying..."; \
-		cp $(GOOSIFY) $(SRC_DIR)/goosify.sh; \
-		cd $(SRC_DIR) && bash ./goosify.sh; \
-	fi
+	@echo "==> Goosifying source (goosify.sh changed or first build)"
+	@mkdir -p $(SRC_DIR) $(CACHE_DIR)
+	@test -f "$(TARBALL)" || { echo "==> Fetching upstream $(UPSTREAM_COMMIT)..."; \
+		curl -fsSL $(UPSTREAM_URL) -o $(TARBALL).tmp && mv $(TARBALL).tmp $(TARBALL); }
+	@stage=$$(mktemp -d) && \
+		echo "==> Extracting upstream + applying goosify.sh in staging dir..." && \
+		tar -xzf $(TARBALL) -C $$stage && \
+		cp $(GOOSIFY) $$stage/duckstation-$(UPSTREAM_COMMIT)/goosify.sh && \
+		( cd $$stage/duckstation-$(UPSTREAM_COMMIT) && bash ./goosify.sh ) && \
+		echo "==> Syncing into $(SRC_DIR) (content-diff; changed files get fresh mtime)..." && \
+		rsync -rc --no-times --delete --exclude=.goosified \
+			$$stage/duckstation-$(UPSTREAM_COMMIT)/ $(SRC_DIR)/ && \
+		rm -rf $$stage
 	@touch $@
 
 LINUX_DIST_DIR := $(DIST_DIR)/linux-$(HOST_ARCH)
@@ -151,10 +168,14 @@ linux-unstripped: $(LINUX_UNSTRIPPED)
 
 $(LINUX_UNSTRIPPED): prepare $(LINUX_DEPS_DIR)/.deps-ready
 	@echo "==> Configuring Linux build"
+	@$(call wipe_if_cc_changed,$(BUILD_ROOT)/linux)
 	@PKG_CONFIG_PATH="$(LINUX_DEPS_DIR)/lib/pkgconfig:$${PKG_CONFIG_PATH}" \
 		$(CMAKE) -S $(SRC_DIR) -B $(BUILD_ROOT)/linux \
 		-DCMAKE_BUILD_TYPE=Release \
+		-DCMAKE_C_COMPILER=$(LINUX_CC) \
+		-DCMAKE_CXX_COMPILER=$(LINUX_CXX) \
 		-DBUILD_LIBRETRO=ON \
+		-DGOOSE_UPSTREAM_ID=$(GOOSE_UPSTREAM_ID) \
 		-DBUILD_REGTEST=OFF \
 		-DBUILD_TESTS=OFF \
 		-DENABLE_OPENGL=ON \
@@ -234,10 +255,14 @@ linux-static-unstripped: $(LINUX_STATIC_UNSTRIPPED)
 
 $(LINUX_STATIC_UNSTRIPPED): prepare $(LINUX_STATIC_DEPS_DIR)/.deps-ready
 	@echo "==> Configuring Linux static build"
+	@$(call wipe_if_cc_changed,$(BUILD_ROOT)/linux-static)
 	@PKG_CONFIG_PATH="$(LINUX_STATIC_DEPS_DIR)/lib/pkgconfig:$${PKG_CONFIG_PATH}" \
 		$(CMAKE) -S $(SRC_DIR) -B $(BUILD_ROOT)/linux-static \
 		-DCMAKE_BUILD_TYPE=Release \
+		-DCMAKE_C_COMPILER=$(LINUX_CC) \
+		-DCMAKE_CXX_COMPILER=$(LINUX_CXX) \
 		-DBUILD_LIBRETRO=ON \
+		-DGOOSE_UPSTREAM_ID=$(GOOSE_UPSTREAM_ID) \
 		-DBUILD_REGTEST=OFF \
 		-DBUILD_TESTS=OFF \
 		-DENABLE_OPENGL=ON \
@@ -283,6 +308,7 @@ $(ANDROID_UNSTRIPPED): prepare $(ANDROID_DEPS_DIR)/.deps-ready $(ANDROID_NDK)/.n
 		-DANDROID_PLATFORM=$(ANDROID_PLATFORM) \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DBUILD_LIBRETRO=ON \
+		-DGOOSE_UPSTREAM_ID=$(GOOSE_UPSTREAM_ID) \
 		-DBUILD_REGTEST=OFF \
 		-DBUILD_TESTS=OFF \
 		-DENABLE_OPENGL=ON \
@@ -370,6 +396,7 @@ $(WINDOWS_UNSTRIPPED): prepare $(MINGW_DEPS_DIR)/.deps-ready
 		-DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld" \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DBUILD_LIBRETRO=ON \
+		-DGOOSE_UPSTREAM_ID=$(GOOSE_UPSTREAM_ID) \
 		-DBUILD_REGTEST=OFF \
 		-DBUILD_TESTS=OFF \
 		-DENABLE_OPENGL=ON \
@@ -424,6 +451,7 @@ $(MACOS_UNSTRIPPED): prepare $(MACOS_DEPS_DIR)/.deps-ready
 	@$(CMAKE) -S $(SRC_DIR) -B $(BUILD_ROOT)/macos \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DBUILD_LIBRETRO=ON \
+		-DGOOSE_UPSTREAM_ID=$(GOOSE_UPSTREAM_ID) \
 		-DBUILD_REGTEST=OFF \
 		-DBUILD_TESTS=OFF \
 		-DENABLE_OPENGL=ON \
@@ -461,7 +489,7 @@ DEVKITPRO ?= /opt/devkitpro
 export DEVKITPRO
 SHADER_HEADERS ?= $(if $(wildcard /opt/shader-headers),/opt/shader-headers,$(DEVKITPRO)/shader-headers)
 
-switch: $(SWITCH_LIB)
+switch-lib: $(SWITCH_LIB)
 
 $(SWITCH_LIB): prepare
 	@test -f $(DEVKITPRO)/cmake/Switch.cmake || { echo "ERROR: $(DEVKITPRO)/cmake/Switch.cmake not found — install devkitPro or run inside the Docker image"; exit 1; }
@@ -471,6 +499,7 @@ $(SWITCH_LIB): prepare
 		-DCMAKE_TOOLCHAIN_FILE=$(DEVKITPRO)/cmake/Switch.cmake \
 		-DCMAKE_BUILD_TYPE=Release \
 		-DBUILD_LIBRETRO=ON \
+		-DGOOSE_UPSTREAM_ID=$(GOOSE_UPSTREAM_ID) \
 		-DBUILD_REGTEST=OFF \
 		-DBUILD_TESTS=OFF \
 		-DENABLE_OPENGL=ON \
@@ -504,11 +533,11 @@ RETROARCH_DIR    ?= $(CACHE_DIR)/RetroArch
 RETROARCH_PATCHES := $(ROOT)/patches/retroarch
 SWITCH_RA_NRO    := $(SWITCH_DIST_DIR)/goosestation_libretro_libnx.nro
 
-# Patched libuam. switch-retroarch points Makefile.libnx at it via a
+# Patched libuam. switch points Makefile.libnx at it via a
 # LIBDIRS prepend below, so the patched libuam/uam.h win over the toolchain copy.
 # Each build path provisions it explicitly (host: update-build.sh runs switch-uam
-# before switch-retroarch; docker: Dockerfile.switch runs build-switch-uam.sh),
-# so it is NOT a prereq of the shared switch-retroarch target.
+# before switch; docker: Dockerfile.switch runs build-switch-uam.sh),
+# so it is NOT a prereq of the shared switch target.
 # Override SWITCH_UAM_PREFIX to relocate (Dockerfile passes a fixed container dir).
 SWITCH_UAM_PREFIX ?= $(CACHE_DIR)/switch-uam
 SWITCH_UAM_STAMP := $(CACHE_DIR)/switch-uam.stamp
@@ -519,7 +548,7 @@ $(SWITCH_UAM_STAMP): $(ROOT)/build-switch-uam.sh $(ROOT)/uam_redef.sh $(ROOT)/ua
 
 switch-uam: $(SWITCH_UAM_STAMP)
 
-switch-retroarch: $(SWITCH_RA_NRO)
+switch: $(SWITCH_RA_NRO)
 
 $(SWITCH_RA_NRO): $(SWITCH_LIB)
 	@test -f $(DEVKITPRO)/cmake/Switch.cmake || { echo "ERROR: $(DEVKITPRO)/cmake/Switch.cmake not found — install devkitPro or run inside the Docker image"; exit 1; }
@@ -559,7 +588,6 @@ $(SWITCH_RA_NRO): $(SWITCH_LIB)
 clean:
 	rm -rf $(BUILD_ROOT) $(DIST_DIR)
 
-
 distclean: clean
 	rm -rf $(SRC_ROOT) $(CACHE_DIR)
 
@@ -586,25 +614,20 @@ DOCKER_RUN_SWITCH := docker run --rm $(DOCKER_MOUNT_DIST) $(DOCKER_SWITCH_IMAGE)
 .PHONY: docker-linux docker-linux-static docker-android docker-windows docker-switch docker-all
 
 docker-linux-image:
-	docker build -t $(DOCKER_LINUX_IMAGE) -f $(DOCKER_LINUX_DOCKERFILE) \
-		--build-arg UPSTREAM_COMMIT=$(UPSTREAM_COMMIT) .
+	docker build -t $(DOCKER_LINUX_IMAGE) -f $(DOCKER_LINUX_DOCKERFILE) .
 
 docker-linux-static-image:
-	docker build -t $(DOCKER_LINUX_STATIC_IMAGE) -f $(DOCKER_LINUX_STATIC_DOCKERFILE) \
-		--build-arg UPSTREAM_COMMIT=$(UPSTREAM_COMMIT) .
+	docker build -t $(DOCKER_LINUX_STATIC_IMAGE) -f $(DOCKER_LINUX_STATIC_DOCKERFILE) .
 
 docker-windows-image:
-	docker build -t $(DOCKER_WINDOWS_IMAGE) -f $(DOCKER_WINDOWS_DOCKERFILE) \
-		--build-arg UPSTREAM_COMMIT=$(UPSTREAM_COMMIT) .
+	docker build -t $(DOCKER_WINDOWS_IMAGE) -f $(DOCKER_WINDOWS_DOCKERFILE) .
 
 docker-android-image:
 	docker build -t $(DOCKER_ANDROID_IMAGE) -f $(DOCKER_ANDROID_DOCKERFILE) \
-		--build-arg UPSTREAM_COMMIT=$(UPSTREAM_COMMIT) \
 		--build-arg ANDROID_NDK_VERSION=$(ANDROID_NDK_VERSION) .
 
 docker-switch-image:
 	docker build -t $(DOCKER_SWITCH_IMAGE) -f $(DOCKER_SWITCH_DOCKERFILE) \
-		--build-arg UPSTREAM_COMMIT=$(UPSTREAM_COMMIT) \
 		--build-arg RETROARCH_BRANCH=$(RETROARCH_BRANCH) .
 
 docker-linux: docker-linux-image
@@ -627,4 +650,4 @@ docker-switch: docker-switch-image
 	@mkdir -p $(DIST_DIR)
 	@$(DOCKER_RUN_SWITCH)
 
-docker-all: docker-linux docker-android docker-windows docker-switch
+docker-all: docker-linux docker-linux-static docker-android docker-windows docker-switch

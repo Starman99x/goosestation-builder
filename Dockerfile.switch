@@ -14,7 +14,6 @@
 # syntax=docker/dockerfile:1.6
 FROM docker.io/devkitpro/devkita64:20260219@sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282 AS builder
 
-ARG UPSTREAM_COMMIT=e8938f06347e4837c32ef4c71c21cbd43245f244
 ARG RETROARCH_BRANCH=deko3d-driver-shaders
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -41,6 +40,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         xz-utils \
         zstd \
         ed \
+        rsync \
         libshaderc-dev \
         libspirv-cross-c-shared-dev
 
@@ -48,7 +48,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # RSDuck's library support + Maxwell dual-issue and FB_WPOS_Y_TRANSFORM fixes).
 # Built into a self-contained prefix via the SAME script the host build uses
 # (build-switch-uam.sh), so both paths produce an identical libuam.
-# SWITCH_UAM_PREFIX is consumed by `make switch-retroarch` below (LIBDIRS prepend)
+# SWITCH_UAM_PREFIX is consumed by `make switch` below (LIBDIRS prepend)
 RUN apt-get update && eatmydata apt-get install -y --no-install-recommends meson python3-mako bison flex
 ARG UAM_COMMIT=f92e27e1c991250143d736cf1b6920228b08d735
 ENV SWITCH_UAM_PREFIX=/opt/goose-uam
@@ -82,14 +82,16 @@ RUN mkdir -p /opt/shader-headers \
     && cp -r /usr/include/shaderc /opt/shader-headers/ \
     && cp -r /usr/include/spirv_cross /opt/shader-headers/
 
-# --- Upstream source fetch + extract ---
-RUN mkdir -p /work/src \
-    && curl -fsSL "https://github.com/stenzek/duckstation/archive/${UPSTREAM_COMMIT}.tar.gz" \
-        | tar -xzf - -C /work/src
+# --- Upstream source fetch + extract (cache bust only when UPSTREAM_COMMIT changes) ---
+RUN --mount=type=bind,src=UPSTREAM_COMMIT,dst=/tmp/upstream-commit \
+    mkdir -p /work/src/duckstation && \
+    URL="https://github.com/stenzek/duckstation/archive/$(cat /tmp/upstream-commit).tar.gz" && \
+    echo "Downloading $URL..." && \
+    curl -fsSL "$URL" | tar -xzf - --strip-components=1 -C /work/src/duckstation
 
 # --- Goosify (separated so goosify.sh edits don't re-fetch upstream) ---
-COPY goosify.sh /work/src/duckstation-${UPSTREAM_COMMIT}/goosify.sh
-RUN cd /work/src/duckstation-${UPSTREAM_COMMIT} && bash goosify.sh && touch .goosified
+COPY goosify.sh /work/src/duckstation/goosify.sh
+RUN cd /work/src/duckstation && bash goosify.sh && touch .goosified
 
 # --- RetroArch (clone + patches) ---
 COPY patches/retroarch/ /tmp/retroarch-patches/
@@ -102,7 +104,7 @@ WORKDIR /work
 COPY . /work
 
 # --- Build (cached until source, deps, or Makefile change) ---
-RUN make switch-retroarch && mv dist/ /output/
+RUN make switch SRC_DIR=/work/src/duckstation && mv dist/ /output/
 
 FROM busybox:1.37.0@sha256:1487d0af5f52b4ba31c7e465126ee2123fe3f2305d638e7827681e7cf6c83d5e
 COPY --from=builder /output/ /output/

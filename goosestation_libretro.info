@@ -14,13 +14,13 @@ systemid = "playstation"
 
 # Libretro Features
 database = "Sony - PlayStation"
-display_version = "0.6.1"
+display_version = "0.6.7+7d19968"
 supports_no_game = "true"
 hw_render = "true"
 required_hw_api = "OpenGL Core >= 3.3 | Vulkan >= 1.0 | Deko3D"
 is_experimental = "true"
 savestate = "true"
-savestate_features = "serialized"
+savestate_features = "deterministic"
 input_descriptors = "true"
 disk_control = "true"
 

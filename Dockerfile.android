@@ -20,7 +20,6 @@ FROM debian:trixie-slim@sha256:4ffb3a1511099754cddc70eb1b12e50ffdb67619aa0ab6c13
 ARG TARGETARCH
 ARG ANDROID_NDK_VERSION=r29
 ARG ANDROID_ABI=arm64-v8a
-ARG UPSTREAM_COMMIT=e8938f06347e4837c32ef4c71c21cbd43245f244
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV ANDROID_NDK=/opt/android-ndk-${ANDROID_NDK_VERSION}
@@ -42,6 +41,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         curl \
         ca-certificates \
         tar \
+        rsync \
         xz-utils \
         zstd \
         unzip \
@@ -77,21 +77,23 @@ RUN NDK=${ANDROID_NDK} ANDROID_ABI=${ANDROID_ABI} BUILD_DIR=${ANDROID_BUILD_DIR}
     && touch ${ANDROID_DEPS_DIR}/.deps-ready \
     && rm /tmp/build-android-deps.sh
 
-# --- Layer 4: upstream source fetch + extract ---
-RUN mkdir -p /work/src \
-    && curl -fsSL "https://github.com/stenzek/duckstation/archive/${UPSTREAM_COMMIT}.tar.gz" \
-        | tar -xzf - -C /work/src
+# --- Layer 4: upstream source fetch + extract (cache bust only when UPSTREAM_COMMIT changes) ---
+RUN --mount=type=bind,src=UPSTREAM_COMMIT,dst=/tmp/upstream-commit \
+    mkdir -p /work/src/duckstation && \
+    URL="https://github.com/stenzek/duckstation/archive/$(cat /tmp/upstream-commit).tar.gz" && \
+    echo "Downloading $URL..." && \
+    curl -fsSL "$URL" | tar -xzf - --strip-components=1 -C /work/src/duckstation
 
 # --- Layer 5: goosify (separated so goosify.sh edits don't re-fetch upstream) ---
-COPY goosify.sh /work/src/duckstation-${UPSTREAM_COMMIT}/goosify.sh
-RUN cd /work/src/duckstation-${UPSTREAM_COMMIT} && bash goosify.sh && touch .goosified
+COPY goosify.sh /work/src/duckstation/goosify.sh
+RUN cd /work/src/duckstation && bash goosify.sh && touch .goosified
 
 # --- Layer 6: project files ---
 WORKDIR /work
 COPY . /work
 
 # --- Layer 7: build (cached until source, deps, or Makefile change) ---
-RUN make android && mv dist/ /output/
+RUN make android SRC_DIR=/work/src/duckstation && mv dist/ /output/
 
 FROM busybox:1.37.0@sha256:1487d0af5f52b4ba31c7e465126ee2123fe3f2305d638e7827681e7cf6c83d5e
 COPY --from=builder /output/ /output/
