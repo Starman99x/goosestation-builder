@@ -5046,17 +5046,33 @@ bool System::IsMemoryCardFastForwarding()
 }
 
 .
-4531a
+4530a
+
       // The runahead bridge's snapshot textures are sized to the VRAM render target; a resolution,
       // MSAA, or other framebuffer-affecting change invalidates them. Drop them so the libretro
       // bridge re-allocates at the new geometry on its next save (avoids a size-mismatch on load).
       FreeRunaheadBridge();
-
 .
-3310a
-  return true;
+4232a
 }
 
+std::string System::GetMediaSubImagePath(u32 index)
+{
+  const CDImage* cdi = CDROM::GetMedia();
+  if (!cdi)
+    return {};
+
+  return cdi->GetSubImagePath(index);
+.
+4003a
+void System::EjectDisc()
+{
+  ClearMemorySaveStates(true, true);
+  CDROM::SetLidState(true, true);
+}
+
+.
+3313a
 bool System::LoadStateDataFromBuffer(std::span<const u8> data, u32 version, Error* error, bool update_display)
 {
   if (IsShutdown()) [[unlikely]]
@@ -5081,6 +5097,9 @@ bool System::LoadStateDataFromBuffer(std::span<const u8> data, u32 version, Erro
 
   if (update_display)
     GPU::UpdateDisplay(true);
+
+  return true;
+}
 
 .
 2561a
@@ -5268,6 +5287,18 @@ inline void StopMediaCapture()
 {
 }
 #else
+.
+348a
+
+/// Returns the file path of the specified playlist entry.
+std::string GetMediaSubImagePath(u32 index);
+.
+347d
+346a
+/// Returns the title of the specified playlist entry.
+.
+336a
+void EjectDisc();
 .
 299a
 bool LoadStateDataFromBuffer(std::span<const u8> data, u32 version, Error* error, bool update_display);
@@ -14436,6 +14467,7 @@ cat > 'src/goosestation-libretro/main.cpp' <<'PATCHEND'
 #include "core/gpu_types.h"
 #include "core/host.h"
 #include "core/spu.h"
+#include "core/cdrom.h"
 #include "core/system.h"
 #include "core/system_private.h"
 #include "core/skip_engine.h"
@@ -14767,6 +14799,7 @@ static bool PerformDeferredBoot()
 
   SystemBootParameters params;
   params.path = LibretroHost::s_deferred_boot_path;
+  params.media_playlist_index = LibretroHost::s_disk_control.image_index;
 
   Error error;
   if (!System::BootSystem(std::move(params), &error))
@@ -14786,7 +14819,8 @@ static bool PerformDeferredBoot()
     LibretroHost::s_disk_control.image_labels.clear();
     for (u32 i = 0; i < LibretroHost::s_disk_control.image_count; i++)
     {
-      LibretroHost::s_disk_control.image_paths.push_back(LibretroHost::s_deferred_boot_path);
+      const std::string sub_path = System::GetMediaSubImagePath(i);
+      LibretroHost::s_disk_control.image_paths.push_back(sub_path.empty() ? LibretroHost::s_deferred_boot_path : sub_path);
       LibretroHost::s_disk_control.image_labels.push_back(System::GetMediaSubImageTitle(i));
     }
   }
@@ -20269,12 +20303,17 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
     LibretroHost::s_disk_control.ejected = ejected;
     if (ejected)
     {
-      System::RemoveMedia();
+      // Non-destructive eject: open the lid but keep the CDImage in the reader.
+      // RemoveMedia() destroys the image, breaking the subsequent SwitchSubImage on insert.
+      System::EjectDisc();
     }
     else if (LibretroHost::s_disk_control.image_index < LibretroHost::s_disk_control.image_count)
     {
+      CDROM::SetLidState(false, false);
       if (LibretroHost::s_disk_control.has_sub_images)
+      {
         System::SwitchMediaSubImage(LibretroHost::s_disk_control.image_index);
+      }
       else
         System::InsertMedia(LibretroHost::s_disk_control.image_paths[LibretroHost::s_disk_control.image_index].c_str());
     }
@@ -20863,6 +20902,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info* game)
   SystemBootParameters params;
   if (game_path)
     params.path = game_path;
+  params.media_playlist_index = LibretroHost::s_disk_control.image_index;
 
   Error error;
   if (!System::BootSystem(std::move(params), &error))
@@ -20882,7 +20922,8 @@ RETRO_API bool retro_load_game(const struct retro_game_info* game)
       LibretroHost::s_disk_control.image_labels.clear();
       for (u32 i = 0; i < LibretroHost::s_disk_control.image_count; i++)
       {
-        LibretroHost::s_disk_control.image_paths.push_back(game_path);
+        const std::string sub_path = System::GetMediaSubImagePath(i);
+        LibretroHost::s_disk_control.image_paths.push_back(sub_path.empty() ? game_path : sub_path);
         LibretroHost::s_disk_control.image_labels.push_back(System::GetMediaSubImageTitle(i));
       }
     }
@@ -21329,6 +21370,13 @@ wq
 PATCHEND
 # Modify: src/util/cd_image.cpp
 ed -s 'src/util/cd_image.cpp' <<'PATCHEND'
+345a
+{
+  return {};
+}
+
+std::string CDImage::GetSubImagePath(u32 index) const
+.
 140d
 139a
 #if defined(__ANDROID__) && !defined(__LIBRETRO__)
@@ -21343,11 +21391,37 @@ ed -s 'src/util/cd_image.cpp' <<'PATCHEND'
 .
 wq
 PATCHEND
+# Modify: src/util/cd_image.h
+ed -s 'src/util/cd_image.h' <<'PATCHEND'
+275a
+  // Returns the file path of the specified sub-image entry.
+  virtual std::string GetSubImagePath(u32 index) const;
+
+.
+wq
+PATCHEND
 # Modify: src/util/cd_image_device.cpp
 ed -s 'src/util/cd_image_device.cpp' <<'PATCHEND'
 184d
 183a
 #if defined(_WIN32) && defined(_MSC_VER)
+.
+wq
+PATCHEND
+# Modify: src/util/cd_image_m3u.cpp
+ed -s 'src/util/cd_image_m3u.cpp' <<'PATCHEND'
+158a
+std::string CDImageM3u::GetSubImagePath(u32 index) const
+{
+  if (index < m_entries.size())
+    return m_entries[index].filename;
+
+  return {};
+}
+
+.
+36a
+  std::string GetSubImagePath(u32 index) const override;
 .
 wq
 PATCHEND
