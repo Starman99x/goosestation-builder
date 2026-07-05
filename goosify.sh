@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Patch: 7d1996827022cc557cc26539c071dd3a54e1809b → GooseStation 0.6.7 WORKING
+# Patch: f1e08937459c463f586bdb9cd9c1c9ad55aeb262 → GooseStation 0.6.7 WORKING
 # M = smart ed (indent→s, del→d, add→a), A = copy file, D = rm
 set -e
 echo 'GOOSIFYING...'
@@ -141,6 +141,85 @@ if(ENABLE_VULKAN AND NOT TARGET Shaderc::shaderc_shared)
 endif()
 PATCHEND
 mkdir -p 'CMakeModules'
+# Add: CMakeModules/GooseCommonOverrides.cmake
+cat > 'CMakeModules/GooseCommonOverrides.cmake' <<'PATCHEND'
+# GooseStation overrides for the common target.
+# Included from src/common/CMakeLists.txt — same directory scope as add_library().
+
+if(WIN32)
+  target_sources(common PRIVATE
+    windows_headers.h
+  )
+  if(MSVC)
+    target_sources(common PRIVATE
+      thirdparty/StackWalker.cpp
+      thirdparty/StackWalker.h
+    )
+    target_link_libraries(common PRIVATE OneCore.lib)
+  else()
+    # mingw: equivalents of OneCore.lib for VirtualAlloc2/PathCchCanonicalizeEx etc.
+    target_link_libraries(common PRIVATE pathcch onecore)
+  endif()
+endif()
+
+if(WIN32 AND CPU_ARCH_X64)
+  enable_language(ASM_MASM)
+  target_sources(common PRIVATE fastjmp_x86.asm)
+  set_source_files_properties(fastjmp_x86.asm PROPERTIES COMPILE_FLAGS "/D_M_X86_64")
+elseif(MSVC AND (CPU_ARCH_ARM32 OR CPU_ARCH_ARM64))
+  enable_language(ASM_MARMASM)
+  target_sources(common PRIVATE fastjmp_arm.asm)
+endif()
+
+if(SWITCH)
+  target_compile_definitions(common PUBLIC __SWITCH__)
+endif()
+
+target_compile_definitions(common PUBLIC ENABLE_MMAP_FASTMEM=1)
+PATCHEND
+mkdir -p 'CMakeModules'
+# Add: CMakeModules/GooseCoreOverrides.cmake
+cat > 'CMakeModules/GooseCoreOverrides.cmake' <<'PATCHEND'
+# GooseStation overrides for the core target.
+# Included from src/core/CMakeLists.txt — same directory scope as add_library().
+
+set(_gs_exclude
+  achievements.cpp
+  discord_presence.cpp
+  fullscreenui.cpp
+  fullscreenui_achievements.cpp
+  fullscreenui_game_list.cpp
+  fullscreenui_settings.cpp
+  fullscreenui_widgets.cpp
+  game_list.cpp
+  gdb_server.cpp
+  hotkeys.cpp
+  imgui_overlays.cpp
+  memory_scanner.cpp
+  pcdrv.cpp
+  psf_loader.cpp
+  sound_effect_manager.cpp
+)
+foreach(_src ${_gs_exclude})
+  set_source_files_properties(${_src} PROPERTIES HEADER_FILE_ONLY ON)
+endforeach()
+
+target_sources(core PRIVATE hotkeys_stub.cpp)
+target_sources(core PRIVATE
+  achievements_libretro.h
+  fullscreenui_libretro.h
+  game_list_libretro.h
+  gdb_server_libretro.h
+  imgui_overlays_libretro.h
+  pcdrv_libretro.h
+  psf_loader_libretro.h
+  sound_effect_manager_libretro.h
+)
+
+# Core sources reference IconsEmoji/FontAwesome/PromptFont from dep/imgui
+target_include_directories(core PRIVATE "${PROJECT_SOURCE_DIR}/dep/imgui/include")
+PATCHEND
+mkdir -p 'CMakeModules'
 # Add: CMakeModules/GooseLibretroLinking.cmake
 cat > 'CMakeModules/GooseLibretroLinking.cmake' <<'PATCHEND'
 # Static-link shaderc and spirv-cross into libretro cores on Android, macOS,
@@ -245,6 +324,33 @@ if(ENABLE_VULKAN)
   endif()
 endif()
 
+
+# The upstream verbatim src/util/CMakeLists.txt unconditionally calls
+# get_target_property() on Shaderc::shaderc_shared and spirv-cross-c-shared.
+# Ensure these targets exist on all platforms, even when Vulkan is disabled.
+if(NOT TARGET Shaderc::shaderc_shared)
+  add_library(Shaderc::shaderc_shared INTERFACE IMPORTED)
+  find_path(SHADERC_INCLUDE_DIR shaderc/shaderc.h)
+  if(SHADERC_INCLUDE_DIR)
+    set_target_properties(Shaderc::shaderc_shared PROPERTIES
+      INTERFACE_INCLUDE_DIRECTORIES "${SHADERC_INCLUDE_DIR}")
+  endif()
+endif()
+if(NOT TARGET spirv-cross-c-shared)
+  if(TARGET spirv-cross-c)
+    add_library(spirv-cross-c-shared ALIAS spirv-cross-c)
+  else()
+    add_library(spirv-cross-c-shared INTERFACE IMPORTED)
+    find_path(SPIRV_CROSS_INCLUDE_DIR spirv_cross/spirv_cross_c.h)
+    if(SPIRV_CROSS_INCLUDE_DIR)
+      set_target_properties(spirv-cross-c-shared PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES "${SPIRV_CROSS_INCLUDE_DIR}")
+    endif()
+  endif()
+endif()
+
+
+
 if(LINUX)
   find_package(UDEV REQUIRED)
 endif()
@@ -254,22 +360,124 @@ if(NOT FFMPEG_FOUND)
 endif()
 
 include("${CMAKE_SOURCE_DIR}/CMakeModules/GooseAndroidDepsAliases.cmake")
+
+
+# RetroArch owns all windowing; the libretro core never creates its own X11
+# or Wayland contexts. Force these off so the upstream CMakeLists skip the
+# X11/Wayland compile-definition and source-add blocks.
+if(BUILD_LIBRETRO)
+  set(ENABLE_X11 OFF)
+  set(ENABLE_WAYLAND OFF)
+endif()
+#
+# Stub targets for standalone-only link dependencies referenced but not
+# available in libretro builds (plutosvg, SoundTouch, SDL3, imgui, libzip,
+# CURL). Their actual code is excluded via HEADER_FILE_ONLY; these stubs
+# satisfy CMake's link-time target resolution without pulling in the real
+# libraries.
+if(BUILD_LIBRETRO)
+  foreach(_gs_stub IN ITEMS plutosvg::plutosvg SoundTouch::SoundTouchDLL SDL3::SDL3 imgui libzip::zip CURL::libcurl libbacktrace::libbacktrace reshadefx)
+    if(NOT TARGET ${_gs_stub})
+      add_library(${_gs_stub} INTERFACE IMPORTED)
+    endif()
+  endforeach()
+endif()
+PATCHEND
+mkdir -p 'CMakeModules'
+# Add: CMakeModules/GooseUtilOverrides.cmake
+cat > 'CMakeModules/GooseUtilOverrides.cmake' <<'PATCHEND'
+# GooseStation overrides for the util target.
+# Included from src/util/CMakeLists.txt — same directory scope as add_library().
+
+# sdl_input_source.cpp is excluded (requires SDL3), but input_manager.cpp
+# unconditionally references CreateSDLSource as a factory function pointer.
+# Provide a stub that returns null — the SDL source is never activated at
+# runtime in libretro builds (RetroArch owns all input).
+
+set(_gs_exclude
+  animated_image.cpp
+  http_cache.cpp
+  http_downloader.cpp
+  imgui_manager.cpp
+  input_source.cpp
+  media_capture.cpp
+  object_archive.cpp
+  postprocessing.cpp
+  postprocessing_shader.cpp
+  postprocessing_shader_fx.cpp
+  postprocessing_shader_glsl.cpp
+  postprocessing_shader_slang.cpp
+  sockets.cpp
+  spirv_module.cpp
+  sqlite_helpers.cpp
+  zip_helpers.cpp
+  cubeb_audio_stream.cpp
+  sdl_audio_stream.cpp
+  sdl_input_source.cpp
+)
+foreach(_src ${_gs_exclude})
+  set_source_files_properties(${_src} PROPERTIES HEADER_FILE_ONLY ON)
+endforeach()
+
+target_sources(util PRIVATE http_downloader_stub.cpp)
+target_sources(util PRIVATE
+  http_cache_libretro.h
+  imgui_manager_libretro.h
+  media_capture_libretro.h
+  postprocessing_libretro.h
+)
+
+# input_manager.cpp references IconsFontAwesome.h from dep/imgui
+target_include_directories(util PRIVATE "${PROJECT_SOURCE_DIR}/dep/imgui/include")
+
+# sdl_input_source.cpp is excluded (requires SDL3), but input_manager.cpp
+# unconditionally references CreateSDLSource as a factory function pointer.
+target_sources(util PRIVATE "${CMAKE_SOURCE_DIR}/src/goosestation-libretro/input_source_stubs.cpp")
+
+if(SWITCH)
+  target_sources(util PRIVATE
+    deko3d_device.cpp
+    deko3d_device.h
+    deko3d_memory_heap.cpp
+    deko3d_memory_heap.h
+    deko3d_pipeline.cpp
+    deko3d_pipeline.h
+    deko3d_stream_buffer.cpp
+    deko3d_stream_buffer.h
+    deko3d_texture.cpp
+    deko3d_texture.h
+  )
+  set_source_files_properties(
+    deko3d_device.cpp deko3d_memory_heap.cpp deko3d_pipeline.cpp
+    deko3d_stream_buffer.cpp deko3d_texture.cpp
+    PROPERTIES SKIP_PRECOMPILE_HEADERS TRUE
+  )
+  target_link_libraries(util PRIVATE deko3d nx uam)
+  if(SWITCH_UAM_PREFIX)
+    target_include_directories(util PRIVATE ${SWITCH_UAM_PREFIX}/include)
+  endif()
+endif()
+
+# Static-link shaderc/spirv-cross on constrained platforms
+include("${CMAKE_SOURCE_DIR}/CMakeModules/GooseLibretroLinking.cmake")
 PATCHEND
 mkdir -p 'cmake'
 # Add: cmake/FindPNG.cmake
 cat > 'cmake/FindPNG.cmake' <<'PATCHEND'
 # FindPNG.cmake — pkg-config wrapper for GooseStation libretro builds
-# DuckStation expects PNG::PNG target
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PC_PNG REQUIRED IMPORTED_TARGET libpng)
 
-add_library(PNG::PNG INTERFACE IMPORTED)
-set_target_properties(PNG::PNG PROPERTIES
+add_library(PNG::png_shared INTERFACE IMPORTED)
+set_target_properties(PNG::png_shared PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${PC_PNG_INCLUDE_DIRS}"
     INTERFACE_LINK_LIBRARIES "${PC_PNG_LIBRARIES}"
     INTERFACE_LINK_DIRECTORIES "${PC_PNG_LIBRARY_DIRS}"
 )
+if(NOT TARGET PNG::PNG)
+  add_library(PNG::PNG ALIAS PNG::png_shared)
+endif()
 mark_as_advanced(PC_PNG_INCLUDE_DIRS PC_PNG_LIBRARIES)
 PATCHEND
 mkdir -p 'cmake'
@@ -535,6 +743,13 @@ PATCHEND
 # Modify: dep/CMakeLists.txt
 ed -s 'dep/CMakeLists.txt' <<'PATCHEND'
 27,28s/^/  /
+32,33s/^/  /
+33a
+endif()
+.
+31a
+if(NOT BUILD_LIBRETRO)
+.
 28a
 endif()
 .
@@ -789,47 +1004,9 @@ wq
 PATCHEND
 # Modify: src/common/CMakeLists.txt
 ed -s 'src/common/CMakeLists.txt' <<'PATCHEND'
-103s/^/  /
-113a
+130a
 
-if(SWITCH)
-  target_compile_definitions(common PUBLIC __SWITCH__)
-endif()
-
-target_compile_definitions(common PUBLIC ENABLE_MMAP_FASTMEM=1)
-.
-103a
-  endif()
-.
-102a
-  if(NOT BUILD_LIBRETRO)
-.
-89a
-if(WIN32)
-  target_sources(common PRIVATE
-    windows_headers.h
-  )
-  if(MSVC)
-    target_sources(common PRIVATE
-      thirdparty/StackWalker.cpp
-      thirdparty/StackWalker.h
-    )
-    target_link_libraries(common PRIVATE OneCore.lib)
-  else()
-    # mingw: equivalents of OneCore.lib for VirtualAlloc2/PathCchCanonicalizeEx etc.
-    target_link_libraries(common PRIVATE pathcch onecore)
-  endif()
-endif()
-
-if(WIN32 AND CPU_ARCH_X64)
-  enable_language(ASM_MASM)
-  target_sources(common PRIVATE fastjmp_x86.asm)
-  set_source_files_properties(fastjmp_x86.asm PROPERTIES COMPILE_FLAGS "/D_M_X86_64")
-elseif(MSVC AND (CPU_ARCH_ARM32 OR CPU_ARCH_ARM64))
-  enable_language(ASM_MARMASM)
-  target_sources(common PRIVATE fastjmp_arm.asm)
-endif()
-
+include("${CMAKE_SOURCE_DIR}/CMakeModules/GooseCommonOverrides.cmake")
 .
 wq
 PATCHEND
@@ -1664,58 +1841,39 @@ wq
 PATCHEND
 # Modify: src/core/CMakeLists.txt
 ed -s 'src/core/CMakeLists.txt' <<'PATCHEND'
-163s/^/  /
-218,226d
-163a
-endif()
+226a
+
+include("${CMAKE_SOURCE_DIR}/CMakeModules/GooseCoreOverrides.cmake")
 .
-162a
-if(BUILD_LIBRETRO)
-  target_sources(core PRIVATE hotkeys_stub.cpp game_database.cpp game_database.h)
-  target_link_libraries(core PRIVATE xxhash rapidyaml rcheevos cpuinfo::cpuinfo speex_resampler_headers)
-else()
-  target_sources(core PRIVATE hotkeys.cpp)
-.
-161a
-target_include_directories(core PRIVATE "${PROJECT_SOURCE_DIR}/dep/imgui/include")
-.
-133,134d
-125,126d
-117,118d
-106,107d
-92,93d
-90d
-52,65d
-8,10d
 wq
 PATCHEND
 # Modify: src/core/achievements.h
 ed -s 'src/core/achievements.h' <<'PATCHEND'
-154s/Current//
-157s/Current//
-173s/IconURL/BadgePath/
-220a
+155s/Current//
+158s/Current//
+174s/IconURL/BadgePath/
+217a
 #endif // !__LIBRETRO__
 .
-194d
-179,180d
-178a
+191d
+180,181d
+179a
 /// Returns the path to the local cache for the specified badge name.
 std::string GetGameBadgePath(std::string_view badge_name);
 .
-169d
-168a
+170d
+169a
 const char* GetLoggedInUserName();
 .
-165,167d
-150d
-149a
+166,168d
+151d
+150a
 const std::string& GetGameIconURL();
 
 /// Returns the path for the current icon of the game
 const std::string& GetGameIconPath();
 .
-100a
+101a
 /// Returns true if idle updates are necessary (e.g. outstanding requests).
 bool NeedsIdleUpdate();
 
@@ -1950,7 +2108,7 @@ wq
 PATCHEND
 # Modify: src/core/cheats.cpp
 ed -s 'src/core/cheats.cpp' <<'PATCHEND'
-4570a
+4840a
 
 void Cheats::SetLibretroCheat(unsigned index, bool enabled, const char* code_string)
 {
@@ -2007,21 +2165,21 @@ void Cheats::ClearLibretroCheats()
   }
 }
 .
-1213a
+1216a
   }
   for (const auto& [index, cheat] : s_locals.libretro_cheats)
   {
     if (cheat.enabled && cheat.code->HasRestorableOnDisableEffects())
       cheat.code->Apply();
 .
-1181a
+1184a
   for (const auto& [index, cheat] : s_locals.libretro_cheats)
   {
     if (cheat.enabled)
       cheat.code->ApplyOnDisable(&ret);
   }
 .
-1174a
+1177a
 
   for (const auto& [index, cheat] : s_locals.libretro_cheats)
   {
@@ -2029,10 +2187,10 @@ void Cheats::ClearLibretroCheats()
       cheat.code->Apply();
   }
 .
-1044a
+1047a
   s_locals.libretro_cheats.clear();
 .
-267a
+269a
 
   struct LibretroCheat
   {
@@ -2041,30 +2199,26 @@ void Cheats::ClearLibretroCheats()
   };
   std::map<unsigned, LibretroCheat> libretro_cheats;
 .
-156a
+158a
 #else
   ALWAYS_INLINE bool IsOpen() const { return false; }
   bool Open(bool) { return false; }
   std::optional<std::string> ReadFile(const char*) const { return std::nullopt; }
 #endif
 .
-103a
+105a
 #ifndef __LIBRETRO__
 .
-25a
-#endif
+27a
 
 #include <algorithm>
 #include <map>
-.
-24a
-#ifndef __LIBRETRO__
 .
 wq
 PATCHEND
 # Modify: src/core/cheats.h
 ed -s 'src/core/cheats.h' <<'PATCHEND'
-184a
+185a
 void SetLibretroCheat(unsigned index, bool enabled, const char* code);
 void ClearLibretroCheats();
 
@@ -2073,7 +2227,7 @@ wq
 PATCHEND
 # Modify: src/core/controller.h
 ed -s 'src/core/controller.h' <<'PATCHEND'
-121a
+127a
   using VibrationCallback = void (*)(u32 pad_index, u32 motor, float intensity);
   static inline VibrationCallback s_vibration_callback = nullptr;
 
@@ -2552,15 +2706,15 @@ wq
 PATCHEND
 # Modify: src/core/game_list.h
 ed -s 'src/core/game_list.h' <<'PATCHEND'
-199a
+202a
 #endif // !__LIBRETRO__
 .
-186a
+189a
 std::string GetAchievementGameBadgePath(u32 game_id);
 void UpdateAchievementBadgeName(u32 game_id, std::string_view badge_name);
 .
-181d
-180a
+184d
+183a
 void UpdateAchievementData(const std::span<u8, 16> hash, u32 game_id, u32 num_achievements, u32 num_unlocked,
 .
 4a
@@ -2664,18 +2818,18 @@ inline void OnSystemResumed() {}
 PATCHEND
 # Modify: src/core/gpu.cpp
 ed -s 'src/core/gpu.cpp' <<'PATCHEND'
-1448s/ALWAYS_INLINE //
-3910a
+1450s/ALWAYS_INLINE //
+3926a
 
 #endif
 .
-3858a
+3874a
 #ifdef __LIBRETRO__
   return;
 #else
 
 .
-1472a
+1474a
 
 #ifdef __LIBRETRO__
 bool GPU::IsDisplayAreaColorDepth24()
@@ -3414,10 +3568,10 @@ inline bool Load(const std::string&, Error*) { return false; }
 PATCHEND
 # Modify: src/core/settings.cpp
 ed -s 'src/core/settings.cpp' <<'PATCHEND'
-2935a
+2966a
 #endif
 .
-2915a
+2946a
 #ifdef __LIBRETRO__
   // In libretro mode the frontend owns screenshots, save states, shaders, and
   // cheats. Only create dirs the core actually writes to at runtime.
@@ -3425,31 +3579,31 @@ ed -s 'src/core/settings.cpp' <<'PATCHEND'
   EnsureFolderExists(Cache);    // compiled shader/texture cache
 #else
 .
-1680a
+1684a
 #endif
 
 #ifdef __SWITCH__
     case RenderAPI::Deko3D:
       return GPURenderer::HardwareDeko3D;
 .
-1647a
+1651a
 #ifdef __SWITCH__
     case GPURenderer::HardwareDeko3D:
       return RenderAPI::Deko3D;
 #endif
 .
-1596a
+1600a
 #endif
 #ifdef __SWITCH__
   TRANSLATE_DISAMBIG_NOOP("Settings", "Deko3D", "GPURenderer"),
 .
-1580a
+1584a
 #ifdef __SWITCH__
   "Deko3D",
 #endif
 .
-635d
-634a
+640d
+639a
 #if defined(__ANDROID__) && !defined(__LIBRETRO__)
 .
 156d
@@ -4955,35 +5109,35 @@ wq
 PATCHEND
 # Modify: src/core/system.cpp
 ed -s 'src/core/system.cpp' <<'PATCHEND'
-6076,6093d
-6075a
+6069,6086d
+6068a
 
   if (gte_ar == DisplayAspectRatio::Auto())
     gte_ar = DisplayAspectRatio{16, 9};
   // else: explicit AR passed through → GTE correction for that ratio
 .
-6073,6074d
-6072a
+6066,6067d
+6065a
     GTE::SetAspectRatio(DisplayAspectRatio::Auto());
     return;
 .
-6069,6071d
-6068a
+6062,6064d
+6061a
 
   // No GTE correction without widescreen hack, for PAR 1:1, or for Stretch
   // (Stretch is delegated to the frontend's video settings in the libretro build).
   if (!g_settings.gpu_widescreen_hack || gte_ar == DisplayAspectRatio::PAR1_1() ||
       gte_ar == DisplayAspectRatio::Stretch())
 .
-5859,5861d
-5858a
+5852,5854d
+5851a
         ret = get_filename_card_path();
 .
-5843,5845d
-5842a
+5836,5838d
+5835a
         ret = get_filename_card_path();
 .
-5836a
+5829a
   // Per-game key missing (gamedb miss): use the game filename, not the shared card.
   const auto get_filename_card_path = [slot, &message_key]() -> std::string {
     const std::string_view file_title(Path::GetFileTitle(s_state.running_game_path));
@@ -4999,61 +5153,61 @@ ed -s 'src/core/system.cpp' <<'PATCHEND'
   };
 
 .
-5628a
+5621a
 #endif
 .
-5627a
+5620a
 #endif
 .
-5608a
+5601a
 #ifndef __LIBRETRO__
 .
-5604a
+5597a
 #endif
 .
-5587a
+5580a
 #ifndef __LIBRETRO__
 .
-5583a
+5576a
 #endif
 .
-5525a
+5518a
 #ifdef __LIBRETRO__
   return false;
 #else
 .
-5520a
+5513a
 #endif
 .
-5486a
+5479a
 #ifdef __LIBRETRO__
   return false;
 #else
 .
-5472a
+5465a
 #ifndef __LIBRETRO__
 .
-5430a
+5423a
 #endif
 .
-5353a
+5346a
 #ifndef __LIBRETRO__
 .
-5340a
+5329a
 bool System::IsMemoryCardFastForwarding()
 {
   return (s_state.memory_card_fast_forward_frames > 0);
 }
 
 .
-4530a
+4508a
 
       // The runahead bridge's snapshot textures are sized to the VRAM render target; a resolution,
       // MSAA, or other framebuffer-affecting change invalidates them. Drop them so the libretro
       // bridge re-allocates at the new geometry on its next save (avoids a size-mismatch on load).
       FreeRunaheadBridge();
 .
-4232a
+4208a
 }
 
 std::string System::GetMediaSubImagePath(u32 index)
@@ -5064,7 +5218,7 @@ std::string System::GetMediaSubImagePath(u32 index)
 
   return cdi->GetSubImagePath(index);
 .
-4003a
+3979a
 void System::EjectDisc()
 {
   ClearMemorySaveStates(true, true);
@@ -5072,7 +5226,7 @@ void System::EjectDisc()
 }
 
 .
-3313a
+3318a
 bool System::LoadStateDataFromBuffer(std::span<const u8> data, u32 version, Error* error, bool update_display)
 {
   if (IsShutdown()) [[unlikely]]
@@ -5226,7 +5380,7 @@ void System::FreeRunaheadBridge()
   return nullptr;
 #else
 .
-999a
+998a
   FreeRunaheadBridge();
 .
 165a
@@ -5248,7 +5402,7 @@ wq
 PATCHEND
 # Modify: src/core/system.h
 ed -s 'src/core/system.h' <<'PATCHEND'
-463a
+466a
 /// Fast-savestate bridge for the libretro single-instance runahead path. Provides a dedicated,
 /// randomly-addressable ring of in-memory states (GPU texture VRAM snapshots, no readback) so the
 /// frontend's per-frame serialize/unserialize can avoid the full flat-buffer state. Slot indices
@@ -5259,10 +5413,10 @@ bool LoadRunaheadBridgeSlot(u32 slot);
 void FreeRunaheadBridge();
 
 .
-438a
+441a
 #endif
 .
-428a
+431a
 #ifdef __LIBRETRO__
 inline std::string GetNewCapturePath(const std::string&, const std::string_view, CaptureFileNameFormat,
                                      std::string_view) { return {}; }
@@ -5288,16 +5442,16 @@ inline void StopMediaCapture()
 }
 #else
 .
-348a
+351a
 
 /// Returns the file path of the specified playlist entry.
 std::string GetMediaSubImagePath(u32 index);
 .
-347d
-346a
+350d
+349a
 /// Returns the title of the specified playlist entry.
 .
-336a
+339a
 void EjectDisc();
 .
 299a
@@ -5805,6 +5959,32 @@ if(WIN32 AND NOT MSVC)
     "LINKER:-Bstatic,--whole-archive,-lwinpthread,--no-whole-archive,-Bdynamic"
   )
 endif()
+PATCHEND
+mkdir -p 'src/goosestation-libretro'
+# Add: src/goosestation-libretro/input_source_stubs.cpp
+cat > 'src/goosestation-libretro/input_source_stubs.cpp' <<'PATCHEND'
+// GooseStation: SDL input source stubs for libretro builds.
+// sdl_input_source.cpp is excluded (requires SDL3), but input_manager.cpp
+// unconditionally references CreateSDLSource as a factory function pointer.
+// These stubs satisfy the linker; the SDL source is never activated at
+// runtime in libretro builds (RetroArch owns all input).
+//
+// On Android, CreateSDLSource doesn't exist — input_source.h declares
+// CreateAndroidSource instead.
+
+#include "util/input_source.h"
+#include <memory>
+
+#ifndef __ANDROID__
+std::unique_ptr<InputSource> InputSource::CreateSDLSource()
+{
+  return nullptr;
+}
+
+void InputSource::CopySDLSourceSettings(SettingsInterface* dest_si, const SettingsInterface& src_si)
+{
+}
+#endif
 PATCHEND
 mkdir -p 'src/goosestation-libretro'
 # Add: src/goosestation-libretro/libretro.h
@@ -16690,6 +16870,15 @@ void LibretroHost::UpdateVariables(bool force)
   if (GetVariable("goosestation_cdrom_ignore_host_subcode", &value))
     si.SetBoolValue("CDROM", "IgnoreHostSubcode", std::strcmp(value, "true") == 0);
 
+  if (GetVariable("goosestation_cdrom_max_read_speedup_cycles", &value))
+    si.SetUIntValue("CDROM", "MaxReadSpeedupCycles", static_cast<u32>(std::atoi(value)));
+
+  if (GetVariable("goosestation_cdrom_max_seek_speedup_cycles", &value))
+    si.SetUIntValue("CDROM", "MaxSeekSpeedupCycles", static_cast<u32>(std::atoi(value)));
+
+  if (GetVariable("goosestation_cdrom_allow_booting_without_sbi", &value))
+    si.SetBoolValue("CDROM", "AllowBootingWithoutSBIFile", std::strcmp(value, "true") == 0);
+
   // =====================================================================
   // TEXTURE REPLACEMENTS
   // =====================================================================
@@ -19692,14 +19881,14 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_cd_read_speedup", "CD-ROM Read Speedup", "Read Speedup",
       "Speeds up CD-ROM reads by the specified factor. Only applies to double-speed reads, and is ignored when audio is playing. May improve loading speeds in some games, and break others.",
       nullptr, "cdrom",
-      {{"1", "1x (Default)"}, {"2", "2x"}, {"3", "3x"}, {"4", "4x"}, {"5", "5x"}, {"6", "6x"}, {"7", "7x"}, {"8", "8x"}, {"10", "10x"}, {"14", "14x"}, {"20", "20x"}, {nullptr, nullptr}},
+      {{"1", "1x (Default)"}, {"2", "2x"}, {"3", "3x"}, {"4", "4x"}, {"5", "5x"}, {"6", "6x"}, {"7", "7x"}, {"8", "8x"}, {"10", "10x"}, {"14", "14x"}, {"20", "20x"}, {"0", "Maximum (Instant)"}, {nullptr, nullptr}},
       "1"
     },
     {
       "goosestation_cd_seek_speedup", "CD-ROM Seek Speedup", "Seek Speedup",
       "Reduces the simulated time for the CD-ROM sled to move to different areas of the disc. Can improve loading times, but may crash games which do not expect the CD-ROM to operate faster.",
       nullptr, "cdrom",
-      {{"1", "1x (Default)"}, {"2", "2x"}, {"3", "3x"}, {"5", "5x"}, {"7", "7x"}, {"10", "10x"}, {"0", "Instant"}, {nullptr, nullptr}},
+      {{"1", "1x (Default)"}, {"2", "2x"}, {"3", "3x"}, {"5", "5x"}, {"7", "7x"}, {"10", "10x"}, {"0", "Maximum (Instant)"}, {nullptr, nullptr}},
       "1"
     },
     {
@@ -19761,6 +19950,28 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
     {
       "goosestation_cdrom_ignore_host_subcode", "Ignore Drive Subcode", "Ignore Subcode",
       "Ignores the subchannel provided by the drive when using physical discs, instead always generating subchannel data. Won't work with libcrypt protected games, but can improve read reliability on some drives.",
+      nullptr, "cdrom",
+      {{"false", "Disabled"}, {"true", "Enabled"}, {nullptr, nullptr}},
+      "false"
+    },
+
+    {
+      "goosestation_cdrom_max_read_speedup_cycles", "Maximum Read Speedup Cycles", "Max Read Cycles",
+      "Sets the minimum delay in cycles for the 'Maximum' read speedup level. Higher values are slower/safer.",
+      nullptr, "cdrom",
+      {{"1", "1"}, {"1000", "1000"}, {"5000", "5000"}, {"10000", "10000"}, {"30000", "30000 (Default)"}, {"100000", "100000"}, {"250000", "250000"}, {"500000", "500000"}, {"1000000", "1000000"}, {nullptr, nullptr}},
+      "30000"
+    },
+    {
+      "goosestation_cdrom_max_seek_speedup_cycles", "Maximum Seek Speedup Cycles", "Max Seek Cycles",
+      "Sets the minimum delay in cycles for the 'Maximum' seek speedup level. Higher values are slower/safer.",
+      nullptr, "cdrom",
+      {{"1", "1"}, {"1000", "1000"}, {"5000", "5000"}, {"10000", "10000"}, {"30000", "30000 (Default)"}, {"100000", "100000"}, {"250000", "250000"}, {"500000", "500000"}, {"1000000", "1000000"}, {nullptr, nullptr}},
+      "30000"
+    },
+    {
+      "goosestation_cdrom_allow_booting_without_sbi", "Allow Booting Without SBI", "No SBI",
+      "Allows booting to continue even without a required SBI file. Games with missing SBI files may not run correctly.",
       nullptr, "cdrom",
       {{"false", "Disabled"}, {"true", "Enabled"}, {nullptr, nullptr}},
       "false"
@@ -21188,153 +21399,10 @@ cat > 'src/goosestation-libretro/version.h' <<'PATCHEND'
 PATCHEND
 # Modify: src/util/CMakeLists.txt
 ed -s 'src/util/CMakeLists.txt' <<'PATCHEND'
-195,196s/^/  /
-215s/^/  /
-239,277d
-233a
-elseif(SWITCH)
-  target_sources(util PRIVATE
-    deko3d_device.cpp
-    deko3d_device.h
-    deko3d_memory_heap.cpp
-    deko3d_memory_heap.h
-    deko3d_pipeline.cpp
-    deko3d_pipeline.h
-    deko3d_stream_buffer.cpp
-    deko3d_stream_buffer.h
-    deko3d_texture.cpp
-    deko3d_texture.h
-  )
-  set_source_files_properties(
-    deko3d_device.cpp deko3d_memory_heap.cpp deko3d_pipeline.cpp
-    deko3d_stream_buffer.cpp deko3d_texture.cpp
-    PROPERTIES SKIP_PRECOMPILE_HEADERS TRUE
-  )
-  target_link_libraries(util PRIVATE deko3d nx uam)
-  # The patched libuam lives in a self-contained prefix outside devkitPro, so its
-  # uam.h is not on the toolchain include path; point the deko3d sources at it.
-  if(SWITCH_UAM_PREFIX)
-    target_include_directories(util PRIVATE ${SWITCH_UAM_PREFIX}/include)
-  endif()
-.
-216,217d
-215a
-elseif(APPLE)
-.
-206,214d
-205a
-  target_link_libraries(util PRIVATE d3d12ma)
-  target_link_libraries(util PRIVATE Cfgmgr32.lib Dwmapi.lib winhttp.lib)
+282a
 
-  if(CMAKE_BUILD_TYPE MATCHES "Debug|Devel")
-    target_link_libraries(util PRIVATE WinPixEventRuntime::WinPixEventRuntime)
+include("${CMAKE_SOURCE_DIR}/CMakeModules/GooseUtilOverrides.cmake")
 .
-201,204d
-200a
-    d3d_common.cpp
-    d3d_common.h
-    d3d11_device.cpp
-    d3d11_device.h
-    d3d11_pipeline.cpp
-    d3d11_pipeline.h
-    d3d11_stream_buffer.cpp
-    d3d11_stream_buffer.h
-    d3d11_texture.cpp
-    d3d11_texture.h
-    d3d12_builders.cpp
-    d3d12_builders.h
-    d3d12_descriptor_heap_manager.cpp
-    d3d12_descriptor_heap_manager.h
-    d3d12_device.cpp
-    d3d12_device.h
-    d3d12_pipeline.cpp
-    d3d12_pipeline.h
-    d3d12_stream_buffer.cpp
-    d3d12_stream_buffer.h
-    d3d12_texture.cpp
-    d3d12_texture.h
-    dinput_source.cpp
-    dinput_source.h
-    http_downloader_winhttp.cpp
-    win32_raw_input_source.cpp
-    win32_raw_input_source.h
-    xaudio2_audio_stream.cpp
-    xinput_source.cpp
-    xinput_source.h
-.
-199d
-198a
-if(WIN32 AND NOT BUILD_LIBRETRO)
-.
-197d
-196a
-elseif(TARGET spirv-cross-c)
-  get_target_property(SPIRV_CROSS_INCLUDE_DIR spirv-cross-c INTERFACE_INCLUDE_DIRECTORIES)
-else()
-  find_path(SPIRV_CROSS_INCLUDE_DIR spirv_cross/spirv_cross_c.h)
-endif()
-if(SHADERC_INCLUDE_DIR)
-  target_include_directories(util PUBLIC ${SHADERC_INCLUDE_DIR})
-endif()
-if(SPIRV_CROSS_INCLUDE_DIR)
-  target_include_directories(util PUBLIC ${SPIRV_CROSS_INCLUDE_DIR})
-endif()
-include("${CMAKE_SOURCE_DIR}/CMakeModules/GooseLibretroLinking.cmake")
-.
-195a
-else()
-  find_path(SHADERC_INCLUDE_DIR shaderc/shaderc.h)
-endif()
-if(TARGET spirv-cross-c-shared)
-.
-194d
-193a
-# shaderc/spirv-cross headers are needed unconditionally (dyn_shaderc.h, dyn_spirv_cross.h).
-# For libretro builds, link statically when available (dlopen is impractical on Android/macOS).
-if(TARGET Shaderc::shaderc_shared)
-.
-139,162d
-138a
-  elseif(APPLE)
-.
-133d
-132a
-  # On Switch libretro, RA owns the GL context — don't link EGL or Mesa.
-  # Bundled Mesa libraries conflict with RA's own GL init (GPU fault on start).
-  if((LINUX OR BSD OR ANDROID) OR (SWITCH AND NOT BUILD_LIBRETRO))
-.
-112,113d
-111a
-target_precompile_headers(util PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/pch.h")
-target_include_directories(util PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
-target_include_directories(util PRIVATE "${PROJECT_SOURCE_DIR}/dep/imgui/include")
-target_link_libraries(util PUBLIC common)
-target_link_libraries(util PRIVATE libchdr lzma PNG::PNG xxhash libjpeg-turbo::jpeg WebP::webp ZLIB::ZLIB zstd::libzstd_shared)
-if(NOT BUILD_LIBRETRO)
-  target_link_libraries(util PRIVATE plutosvg::plutosvg SoundTouch::SoundTouchDLL)
-.
-96,109d
-95a
-target_sources(util PRIVATE compress_helpers.cpp compress_helpers.h core_audio_stream.cpp core_audio_stream.h ini_settings_interface.cpp ini_settings_interface.h input_manager.cpp input_manager.h shadergen.cpp shadergen.h)
-if(NOT BUILD_LIBRETRO)
-  target_sources(util PRIVATE imgui_gsvector.h animated_image.cpp animated_image.h input_source.cpp input_source.h media_capture.cpp)
-else()
-  # No networking backend in the libretro core; stub the HTTP downloader lifecycle.
-  target_sources(util PRIVATE http_downloader_stub.cpp)
-.
-90,91d
-87a
-  wav_reader_writer.cpp
-  wav_reader_writer.h
-.
-80,83d
-66,77d
-60,63d
-49,57d
-43,46d
-25,28d
-8,9d
-1,6d
 wq
 PATCHEND
 # Modify: src/util/audio_stream.cpp
@@ -25094,39 +25162,39 @@ PATCHEND
 # Modify: src/util/input_manager.cpp
 ed -s 'src/util/input_manager.cpp' <<'PATCHEND'
 1591s/ || ImGuiManager::HasSoftwareCursor(0)//
-2660d
-2659a
+2665d
+2664a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-2602d
-2601a
+2607d
+2606a
 #if defined(__ANDROID__) && !defined(__LIBRETRO__)
 .
-2580d
-2579a
+2585d
+2584a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-2373d
-2372a
+2378d
+2377a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-1933,1934d
-1932a
+1938,1939d
+1937a
     INFO_LOG("Controller {} disconnected.", identifier);
 .
-1931d
-1930a
+1936d
+1935a
   if (System::IsValid())
 .
-1920,1922d
-1896,1897d
-1895a
+1925,1927d
+1901,1902d
+1900a
     INFO_LOG("Controller {} connected.", identifier);
 .
-1754a
+1759a
 #endif
 .
-1752a
+1757a
 #ifndef __LIBRETRO__
 .
 1626d
@@ -25756,16 +25824,6 @@ public:
 };
 
 } // namespace PostProcessing
-PATCHEND
-# Modify: src/util/postprocessing_shader_slang.cpp
-ed -s 'src/util/postprocessing_shader_slang.cpp' <<'PATCHEND'
-1231a
-#endif
-.
-1230a
-#ifndef __LIBRETRO__
-.
-wq
 PATCHEND
 mkdir -p 'src/util'
 # Add: src/util/shaderc_compat.h
