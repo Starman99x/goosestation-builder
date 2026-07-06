@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the GooseStation deps for the *fully static* Linux libretro core
-# (the `linux-static` Makefile target). Unlike build-linux-deps.sh — which
+# (the `linux-static` Makefile target). Unlike build-native-deps.sh — which
 # builds only cpuinfo and links everything else against Debian's shared libs —
 # this builds every dependency the core actually references as a static, PIC
 # archive into a private prefix, so the resulting goosestation_libretro.so has

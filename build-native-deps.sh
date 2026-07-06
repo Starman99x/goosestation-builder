@@ -1,10 +1,10 @@
-#!/bin/bash
-# Build the GooseStation linux libretro deps that aren't packaged on Debian:
-# cpuinfo. Static, into a private prefix that the linux Makefile target adds
-# to CMAKE_PREFIX_PATH.
+#!/usr/bin/env bash
+# Build the GooseStation libretro deps that aren't packaged on Debian or
+# FreeBSD: cpuinfo. Static, into a private prefix that the linux/freebsd
+# Makefile targets add to CMAKE_PREFIX_PATH.
 set -euo pipefail
 
-JOBS="${JOBS:-$(nproc)}"
+JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BUILD_DIR="${BUILD_DIR:-$SCRIPT_DIR/build/linux}"
 PREFIX="$BUILD_DIR/deps"

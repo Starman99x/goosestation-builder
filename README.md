@@ -74,6 +74,7 @@ Artifacts land in `dist/<target>/`.
 |--------|--------|--------|--------|
 | `linux` | `.so` (x86_64, system libs) | `make linux` | `make docker-linux` |
 | `linux-static` | `.so` (x86_64, deps baked in) | `make linux-static` | `make docker-linux-static` |
+| `freebsd` | `.so` (host arch) | `gmake freebsd` | — |
 | `android` | `.so` (arm64) | `make android` | `make docker-android` |
 | `windows` | `.dll` (x86_64) | `make windows` | `make docker-windows` |
 | `macos` | `.dylib` (host arch) | `make macos` | — |
@@ -102,6 +103,23 @@ Downloads and cross-compiled deps are cached under `.cache/`.
   `ANDROID_PLATFORM=android-28`.
 - **Windows** — `x86_64-w64-mingw32` cross toolchain (driven via LLVM/clang).
 - **macOS** — Xcode command-line tools + Homebrew deps: `brew bundle` (see `Brewfile`).
+
+### FreeBSD
+- Use `gmake` (this Makefile is GNU make; FreeBSD's base `make` is bmake):
+  `pkg install gmake cmake bash git curl ed python3`
+- Build libs: `pkg install png libjpeg-turbo webp zstd vulkan-headers
+  shaderc spirv-cross`
+- First run builds cpuinfo (static, `-fPIC`) into `.cache/freebsd-<arch>/deps/`;
+  everything else comes from `/usr/local`.
+- The `latest` pkg repository is recommended over `quarterly` to avoid stale
+  shaderc/spirv-cross, or alternatively build spirv-cross through the ports system.
+
+### Android
+- Android NDK (tested with r29). Auto-detected from `ANDROID_NDK`,
+  `ANDROID_NDK_ROOT`, `ANDROID_NDK_HOME`, or highest version under
+  `$ANDROID_HOME/ndk/`. Override: `make android ANDROID_NDK=/path/to/ndk`.
+- First run cross-compiles deps into `.cache/android/deps/`.
+- Defaults: `ANDROID_ABI=arm64-v8a`, `ANDROID_PLATFORM=android-28`
 
 ### Switch
 
