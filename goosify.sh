@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Patch: f1e08937459c463f586bdb9cd9c1c9ad55aeb262 → GooseStation 0.6.7 WORKING
+# Patch: e7f2f101c2489e68446deff6dae9083e7a2114ea → GooseStation 0.6.7 WORKING
 # M = smart ed (indent→s, del→d, add→a), A = copy file, D = rm
 set -e
 echo 'GOOSIFYING...'
@@ -1122,11 +1122,11 @@ wq
 PATCHEND
 # Modify: src/common/file_system.cpp
 ed -s 'src/common/file_system.cpp' <<'PATCHEND'
-3018a
+3053a
 #elif defined(__SWITCH__)
   return {};
 .
-2912a
+2947a
 #ifdef __SWITCH__
   // Horizon's rename() won't overwrite an existing target, so remove it first.
   if (FileExists(new_path))
@@ -1134,8 +1134,8 @@ ed -s 'src/common/file_system.cpp' <<'PATCHEND'
 #endif
 
 .
-2511d
-2510a
+2546d
+2545a
 #elif (!defined(__ANDROID__) || defined(__LIBRETRO__))
 .
 1093d
@@ -1841,7 +1841,7 @@ wq
 PATCHEND
 # Modify: src/core/CMakeLists.txt
 ed -s 'src/core/CMakeLists.txt' <<'PATCHEND'
-226a
+227a
 
 include("${CMAKE_SOURCE_DIR}/CMakeModules/GooseCoreOverrides.cmake")
 .
@@ -1849,31 +1849,25 @@ wq
 PATCHEND
 # Modify: src/core/achievements.h
 ed -s 'src/core/achievements.h' <<'PATCHEND'
-155s/Current//
-158s/Current//
-174s/IconURL/BadgePath/
-217a
+157s/Current//
+173s/IconURL/BadgePath/
+222a
 #endif // !__LIBRETRO__
 .
-191d
-180,181d
-179a
-/// Returns the path to the local cache for the specified badge name.
-std::string GetGameBadgePath(std::string_view badge_name);
-.
-170d
-169a
+193d
+169d
+168a
 const char* GetLoggedInUserName();
 .
-166,168d
-151d
-150a
+165,167d
+153d
+152a
 const std::string& GetGameIconURL();
 
 /// Returns the path for the current icon of the game
 const std::string& GetGameIconPath();
 .
-101a
+103a
 /// Returns true if idle updates are necessary (e.g. outstanding requests).
 bool NeedsIdleUpdate();
 
@@ -1892,11 +1886,14 @@ cat > 'src/core/achievements_libretro.h' <<'PATCHEND'
 // Stub achievements for libretro builds — owned by GooseStation.
 #pragma once
 
+#include "common/small_string.h"
 #include "common/types.h"
-#include <functional>
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <optional>
+#include <array>
+
 
 class CDImage;
 struct Settings;
@@ -1904,23 +1901,33 @@ class StateWrapper;
 
 namespace Achievements {
 
+inline constexpr size_t GAME_HASH_LENGTH = 16;
+using GameHash = std::array<u8, GAME_HASH_LENGTH>;
+
 inline bool IsHardcoreModeActive() { return false; }
 inline bool IsActive() { return false; }
 inline void ProcessStartup() {}
 inline void Initialize() {}
-inline void Shutdown() {}
 inline void IdleUpdate() {}
 inline void UpdateSettings(const Settings&) {}
 inline void FrameUpdate() {}
-inline void OnSystemStarting(CDImage*, bool) {}
+inline void OnSystemStarting(bool) {}
+inline void OnSystemStarted() {}
 inline void OnSystemReset() {}
 inline void OnSystemDestroyed() {}
-inline void GameChanged(CDImage*) {}
+inline void SetGameHash(const std::optional<GameHash>&) {}
+inline std::optional<GameHash> GetGameHash() { return std::nullopt; }
+inline TinyString GameHashToString(const std::optional<GameHash>&) { return {}; }
 inline void DisableHardcoreMode(bool, bool = false) {}
 inline u32 GetGameID() { return 0; }
 inline bool HasRichPresence() { return false; }
+inline void Shutdown() {}
 inline std::string GetRichPresenceString() { return {}; }
-inline const std::string& GetCurrentGameBadgeURL() { static const std::string s; return s; }
+inline const std::string& GetGameIconURL() { static const std::string s; return s; }
+inline const std::string& GetGameTitle() { static const std::string s; return s; }
+inline const char* GetLoggedInUserName() { return ""; }
+inline const std::string& GetLoggedInUserBadgePath() { static const std::string s; return s; }
+inline std::string GetProfileURL(std::string_view) { return {}; }
 inline std::string GetGameBadgeURL(u32) { return {}; }
 inline u32 GetPauseThrottleFrames() { return 0; }
 inline bool DoState(StateWrapper&) { return true; }
@@ -2108,7 +2115,7 @@ wq
 PATCHEND
 # Modify: src/core/cheats.cpp
 ed -s 'src/core/cheats.cpp' <<'PATCHEND'
-4840a
+4690a
 
 void Cheats::SetLibretroCheat(unsigned index, bool enabled, const char* code_string)
 {
@@ -2165,21 +2172,21 @@ void Cheats::ClearLibretroCheats()
   }
 }
 .
-1216a
+1172a
   }
   for (const auto& [index, cheat] : s_locals.libretro_cheats)
   {
     if (cheat.enabled && cheat.code->HasRestorableOnDisableEffects())
       cheat.code->Apply();
 .
-1184a
+1140a
   for (const auto& [index, cheat] : s_locals.libretro_cheats)
   {
     if (cheat.enabled)
       cheat.code->ApplyOnDisable(&ret);
   }
 .
-1177a
+1133a
 
   for (const auto& [index, cheat] : s_locals.libretro_cheats)
   {
@@ -2187,10 +2194,10 @@ void Cheats::ClearLibretroCheats()
       cheat.code->Apply();
   }
 .
-1047a
+1003a
   s_locals.libretro_cheats.clear();
 .
-269a
+225a
 
   struct LibretroCheat
   {
@@ -2199,17 +2206,17 @@ void Cheats::ClearLibretroCheats()
   };
   std::map<unsigned, LibretroCheat> libretro_cheats;
 .
-158a
+159a
 #else
   ALWAYS_INLINE bool IsOpen() const { return false; }
   bool Open(bool) { return false; }
   std::optional<std::string> ReadFile(const char*) const { return std::nullopt; }
 #endif
 .
-105a
+106a
 #ifndef __LIBRETRO__
 .
-27a
+28a
 
 #include <algorithm>
 #include <map>
@@ -2610,7 +2617,7 @@ inline const char* GetDefaultFullscreenUITheme() { return ""; }
 PATCHEND
 # Modify: src/core/game_database.cpp
 ed -s 'src/core/game_database.cpp' <<'PATCHEND'
-1517a
+1553a
 #elif defined(__SWITCH__)
           // newlib has no timegm(); convert via days-from-civil.
           {
@@ -2624,10 +2631,10 @@ ed -s 'src/core/game_database.cpp' <<'PATCHEND'
             entry->release_date = days * 86400 + parsed_time.tm_hour * 3600 + parsed_time.tm_min * 60 + parsed_time.tm_sec;
           }
 .
-939a
+975a
 #endif
 .
-918a
+954a
 #ifdef __LIBRETRO__
       ControllerType fallback = ControllerType::None;
       if (supported_controllers & BIT_FOR(ControllerType::DigitalController))
@@ -2645,13 +2652,13 @@ ed -s 'src/core/game_database.cpp' <<'PATCHEND'
       }
 #else
 .
-902a
+938a
 #ifdef __LIBRETRO__
     ClearControllerFallbacks();
 #endif
 
 .
-38a
+39a
 
 #ifdef __LIBRETRO__
 static GameDatabase::ControllerFallbackRecord s_controller_fallbacks[NUM_CONTROLLER_AND_CARD_PORTS];
@@ -2669,13 +2676,13 @@ void GameDatabase::ClearControllerFallbacks()
 }
 #endif
 .
-35a
+36a
 #else
 #define ICON_EMOJI_WARNING ""
 #define ICON_EMOJI_INFORMATION ""
 #endif
 .
-33a
+34a
 #ifndef __LIBRETRO__
 .
 10a
@@ -2688,7 +2695,7 @@ wq
 PATCHEND
 # Modify: src/core/game_database.h
 ed -s 'src/core/game_database.h' <<'PATCHEND'
-243a
+231a
 #ifdef __LIBRETRO__
 struct ControllerFallbackRecord
 {
@@ -2734,6 +2741,7 @@ cat > 'src/core/game_list_libretro.h' <<'PATCHEND'
 #include "types.h"
 #include "game_database.h"
 
+#include <array>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -2765,6 +2773,7 @@ struct Entry
   bool has_custom_serial = false;
   bool is_runtime_populated = false;
   u32 achievements_game_id = 0;
+  std::array<u8, 16> achievements_hash = {};
   const struct GameDatabase::Entry* dbentry = nullptr;
 };
 
@@ -5109,35 +5118,35 @@ wq
 PATCHEND
 # Modify: src/core/system.cpp
 ed -s 'src/core/system.cpp' <<'PATCHEND'
-6069,6086d
-6068a
+6097,6114d
+6096a
 
   if (gte_ar == DisplayAspectRatio::Auto())
     gte_ar = DisplayAspectRatio{16, 9};
   // else: explicit AR passed through → GTE correction for that ratio
 .
-6066,6067d
-6065a
+6094,6095d
+6093a
     GTE::SetAspectRatio(DisplayAspectRatio::Auto());
     return;
 .
-6062,6064d
-6061a
+6090,6092d
+6089a
 
   // No GTE correction without widescreen hack, for PAR 1:1, or for Stretch
   // (Stretch is delegated to the frontend's video settings in the libretro build).
   if (!g_settings.gpu_widescreen_hack || gte_ar == DisplayAspectRatio::PAR1_1() ||
       gte_ar == DisplayAspectRatio::Stretch())
 .
-5852,5854d
-5851a
+5880,5882d
+5879a
         ret = get_filename_card_path();
 .
-5836,5838d
-5835a
+5864,5866d
+5863a
         ret = get_filename_card_path();
 .
-5829a
+5857a
   // Per-game key missing (gamedb miss): use the game filename, not the shared card.
   const auto get_filename_card_path = [slot, &message_key]() -> std::string {
     const std::string_view file_title(Path::GetFileTitle(s_state.running_game_path));
@@ -5153,61 +5162,61 @@ ed -s 'src/core/system.cpp' <<'PATCHEND'
   };
 
 .
-5621a
+5649a
 #endif
 .
-5620a
+5648a
 #endif
 .
-5601a
+5629a
 #ifndef __LIBRETRO__
 .
-5597a
+5625a
 #endif
 .
-5580a
+5608a
 #ifndef __LIBRETRO__
 .
-5576a
+5604a
 #endif
 .
-5518a
+5546a
 #ifdef __LIBRETRO__
   return false;
 #else
 .
-5513a
+5541a
 #endif
 .
-5479a
+5507a
 #ifdef __LIBRETRO__
   return false;
 #else
 .
-5465a
+5493a
 #ifndef __LIBRETRO__
 .
-5423a
+5451a
 #endif
 .
-5346a
+5374a
 #ifndef __LIBRETRO__
 .
-5329a
+5357a
 bool System::IsMemoryCardFastForwarding()
 {
   return (s_state.memory_card_fast_forward_frames > 0);
 }
 
 .
-4508a
+4536a
 
       // The runahead bridge's snapshot textures are sized to the VRAM render target; a resolution,
       // MSAA, or other framebuffer-affecting change invalidates them. Drop them so the libretro
       // bridge re-allocates at the new geometry on its next save (avoids a size-mismatch on load).
       FreeRunaheadBridge();
 .
-4208a
+4236a
 }
 
 std::string System::GetMediaSubImagePath(u32 index)
@@ -5218,7 +5227,7 @@ std::string System::GetMediaSubImagePath(u32 index)
 
   return cdi->GetSubImagePath(index);
 .
-3979a
+4004a
 void System::EjectDisc()
 {
   ClearMemorySaveStates(true, true);
@@ -5226,7 +5235,7 @@ void System::EjectDisc()
 }
 
 .
-3318a
+3343a
 bool System::LoadStateDataFromBuffer(std::span<const u8> data, u32 version, Error* error, bool update_display)
 {
   if (IsShutdown()) [[unlikely]]
@@ -5256,7 +5265,7 @@ bool System::LoadStateDataFromBuffer(std::span<const u8> data, u32 version, Erro
 }
 
 .
-2561a
+2587a
 }
 
 // Dedicated, random-access memory-state ring for the libretro single-instance runahead bridge.
@@ -5350,21 +5359,21 @@ void System::FreeRunaheadBridge()
   s_runahead_bridge_states.clear();
   s_runahead_bridge_state_size = 0;
 .
-2133d
-2132a
+2159d
+2158a
     ((is_duplicate_frame || (s_state.throttler_enabled && !s_state.optimal_frame_pacing &&
                              current_time > s_state.next_frame_time &&
 .
-1874a
+1900a
   FreeRunaheadBridge();
 .
-1774a
+1800a
 #endif
 .
-1771a
+1797a
 #ifndef __LIBRETRO__
 .
-1447a
+1472a
 
 #ifdef __LIBRETRO__
   // Only the state change is needed — the full pause/resume machinery is harmful per-frame.
@@ -5372,18 +5381,18 @@ void System::FreeRunaheadBridge()
 #endif
 
 .
-1358a
+1383a
 #endif
 .
-1280a
+1305a
 #ifdef __LIBRETRO__
   return nullptr;
 #else
 .
-998a
+1023a
   FreeRunaheadBridge();
 .
-165a
+170a
 
 #ifdef __LIBRETRO__
 static bool StartMediaCapture(std::string path, bool capture_video, bool capture_audio, u32 video_width,
@@ -5402,7 +5411,7 @@ wq
 PATCHEND
 # Modify: src/core/system.h
 ed -s 'src/core/system.h' <<'PATCHEND'
-466a
+468a
 /// Fast-savestate bridge for the libretro single-instance runahead path. Provides a dedicated,
 /// randomly-addressable ring of in-memory states (GPU texture VRAM snapshots, no readback) so the
 /// frontend's per-frame serialize/unserialize can avoid the full flat-buffer state. Slot indices
@@ -5413,10 +5422,10 @@ bool LoadRunaheadBridgeSlot(u32 slot);
 void FreeRunaheadBridge();
 
 .
-441a
+443a
 #endif
 .
-431a
+433a
 #ifdef __LIBRETRO__
 inline std::string GetNewCapturePath(const std::string&, const std::string_view, CaptureFileNameFormat,
                                      std::string_view) { return {}; }
@@ -5442,22 +5451,22 @@ inline void StopMediaCapture()
 }
 #else
 .
-351a
+353a
 
 /// Returns the file path of the specified playlist entry.
 std::string GetMediaSubImagePath(u32 index);
 .
-350d
-349a
+352d
+351a
 /// Returns the title of the specified playlist entry.
 .
-339a
+341a
 void EjectDisc();
 .
-299a
+301a
 bool LoadStateDataFromBuffer(std::span<const u8> data, u32 version, Error* error, bool update_display);
 .
-230a
+232a
 /// True while a memory card data sector was accessed within the last few frames (the window the
 /// memory-card fast-forward setting keeps open). Game-agnostic signal used by the skip engine;
 /// requires the MemoryCards/FastForwardAccess setting (respects the per-game disable trait).
@@ -21438,30 +21447,18 @@ wq
 PATCHEND
 # Modify: src/util/cd_image.cpp
 ed -s 'src/util/cd_image.cpp' <<'PATCHEND'
-345a
+350a
+std::string CDImage::GetSubImagePath(u32 index) const
 {
   return {};
 }
 
-std::string CDImage::GetSubImagePath(u32 index) const
-.
-140d
-139a
-#if defined(__ANDROID__) && !defined(__LIBRETRO__)
-.
-121d
-120a
-#if defined(__ANDROID__) && !defined(__LIBRETRO__)
-.
-57d
-56a
-#if defined(__ANDROID__) && !defined(__LIBRETRO__)
 .
 wq
 PATCHEND
 # Modify: src/util/cd_image.h
 ed -s 'src/util/cd_image.h' <<'PATCHEND'
-275a
+279a
   // Returns the file path of the specified sub-image entry.
   virtual std::string GetSubImagePath(u32 index) const;
 
