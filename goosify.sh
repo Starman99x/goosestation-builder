@@ -22617,6 +22617,25 @@ void Deko3DDevice::SetRenderTargets(GPUTexture* const* rts, u32 num_rts, GPUText
 
     command_buffer.bindRenderTargets(dk::detail::ArrayProxy<const DkImageView* const>(num_rts, color_target_ptrs),
                                      ds ? &depth_target : nullptr);
+
+    // Match the rasterizer's multisample mode to the bound targets. deko3d
+    // defaults to DkMsMode_1x, so without this geometry is rasterized at 1x
+    // into an MSAA render target: only one sample per pixel receives the real
+    // color, the rest keep the (black) clear value, and ResolveTextureRegion
+    // then averages all samples -- dimming the whole image. Sample count comes
+    // from the bound targets (color first, else depth); a DuckStation pass uses
+    // one consistent count across its attachments.
+    {
+      u32 rt_samples = 1;
+      if (num_rts > 0)
+        rt_samples = rts[0]->GetSamples();
+      else if (ds)
+        rt_samples = ds->GetSamples();
+      const DkMsMode ms_mode = static_cast<DkMsMode>(__builtin_ctz(rt_samples));
+      dk::MultisampleState ms;
+      ms.setMode(ms_mode).setRasterizerMode(ms_mode);
+      command_buffer.bindMultisampleState(ms);
+    }
   }
 
   if (needs_rt_clear)
@@ -24319,7 +24338,7 @@ std::unique_ptr<Deko3DTexture> Deko3DTexture::Create(u32 width, u32 height, u32 
     .setDimensions(width, height, layers)
     .setMipLevels(levels)
     .setType(dk_image_type)
-    .setMsMode(static_cast<DkMsMode>(__builtin_ctz(samples) - 1))
+    .setMsMode(static_cast<DkMsMode>(__builtin_ctz(samples)))
     .setFormat(dk_fmt)
     .setFlags(flags)
     .initialize(layout);
