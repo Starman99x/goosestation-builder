@@ -18983,7 +18983,11 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_gpu_multisamples", "Multisample Antialiasing", "MSAA",
       "Uses multi-sampled anti-aliasing when rendering 3D polygons. Can improve visuals with a lower performance requirement compared to upscaling, but often introduces rendering errors. Hardware renderers only.",
       nullptr, "video",
-      {{"1", "Disabled"}, {"2", "2x MSAA"}, {"4", "4x MSAA"}, {"8", "8x MSAA"}, {"16", "16x MSAA"}, {nullptr, nullptr}},
+      {{"1", "Disabled"}, {"2", "2x MSAA"}, {"4", "4x MSAA"}, {"8", "8x MSAA"},
+#ifndef __SWITCH__
+       {"16", "16x MSAA"},
+#endif
+       {nullptr, nullptr}},
       "1"
     },
     {
@@ -22617,6 +22621,39 @@ void Deko3DDevice::SetRenderTargets(GPUTexture* const* rts, u32 num_rts, GPUText
 
     command_buffer.bindRenderTargets(dk::detail::ArrayProxy<const DkImageView* const>(num_rts, color_target_ptrs),
                                      ds ? &depth_target : nullptr);
+
+    // Bind multisample state matching the render target sample count.
+    // deko3d defaults to DkMsMode_1x with all sample locations at (0.5,0.5),
+    // which produces identical coverage for every sample — no AA.
+    // We must set proper per-sample positions for the rasterizer to compute
+    // distinct coverage masks.
+    {
+      u32 rt_samples = 1;
+      if (num_rts > 0)
+        rt_samples = rts[0]->GetSamples();
+      else if (ds)
+        rt_samples = ds->GetSamples();
+      const DkMsMode ms_mode = static_cast<DkMsMode>(__builtin_ctz(rt_samples));
+      dk::MultisampleState ms;
+      ms.setMode(ms_mode).setRasterizerMode(ms_mode);
+
+      // Standard rotated-grid sample positions. Coordinates are in [0,1).
+      // 2x, 4x patterns from D3D/Vulkan defaults; 8x uses 4 locations w/
+      // sub-sample jitter by the hardware.
+      if (ms_mode >= DkMsMode_2x)
+      {
+        static constexpr std::array<DkSampleLocation, 4> kLocations4x = {{
+          {-2.0f / 16.0f, -6.0f / 16.0f},
+          { 6.0f / 16.0f, -2.0f / 16.0f},
+          {-6.0f / 16.0f,  2.0f / 16.0f},
+          { 2.0f / 16.0f,  6.0f / 16.0f},
+        }};
+        u32 count = (ms_mode >= DkMsMode_4x) ? 4 : 2;
+        ms.setLocations(dk::detail::ArrayProxy<const DkSampleLocation>(count, &kLocations4x[0]));
+      }
+
+      command_buffer.bindMultisampleState(ms);
+    }
   }
 
   if (needs_rt_clear)
@@ -24319,7 +24356,7 @@ std::unique_ptr<Deko3DTexture> Deko3DTexture::Create(u32 width, u32 height, u32 
     .setDimensions(width, height, layers)
     .setMipLevels(levels)
     .setType(dk_image_type)
-    .setMsMode(static_cast<DkMsMode>(__builtin_ctz(samples) - 1))
+    .setMsMode(static_cast<DkMsMode>(__builtin_ctz(samples)))
     .setFormat(dk_fmt)
     .setFlags(flags)
     .initialize(layout);
