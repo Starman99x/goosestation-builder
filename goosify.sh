@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Patch: e7f2f101c2489e68446deff6dae9083e7a2114ea → GooseStation 0.6.7 WORKING
+# Patch: a233ec1fb7f46181e77e6d2a52446ad6f0a7c54f → GooseStation 0.6.8 WORKING
 # M = smart ed (indent→s, del→d, add→a), A = copy file, D = rm
 set -e
 echo 'GOOSIFYING...'
@@ -2034,18 +2034,18 @@ wq
 PATCHEND
 # Modify: src/core/cdrom.cpp
 ed -s 'src/core/cdrom.cpp' <<'PATCHEND'
-1085s/FullscreenUI::LoadingScreen//
-4449a
+1086s/FullscreenUI::LoadingScreen//
+4468a
 
 #endif
 .
-4157a
+4176a
 #ifdef __LIBRETRO__
   return;
 #else
 
 .
-958a
+959a
 bool CDROM::IsPureDataLoadActive()
 {
   // CD audio (CDDA) or XA streaming means the disc activity is content (music/voice/FMV
@@ -3121,12 +3121,12 @@ wq
 PATCHEND
 # Modify: src/core/gpu_hw_shadergen.cpp
 ed -s 'src/core/gpu_hw_shadergen.cpp' <<'PATCHEND'
-3200d
-3199a
+3213d
+3212a
   #if API_OPENGL || API_OPENGL_ES || API_VULKAN || API_DEKO3D
 .
-2749,2751d
-2748a
+2762,2764d
+2761a
 )";
 #ifdef __LIBRETRO__
   ss << "  uint2 icoords = uint2(uint(v_pos.x) + u_skip_x, uint(v_pos.y) * u_line_skip);\n";
@@ -3136,10 +3136,10 @@ ed -s 'src/core/gpu_hw_shadergen.cpp' <<'PATCHEND'
 #endif
   ss << R"(  int2 wrapped_coords = int2((icoords + u_vram_offset) % VRAM_SIZE);
 .
-2691a
+2704a
 #endif
 .
-2690a
+2703a
 #ifdef __LIBRETRO__
   DeclareUniformBuffer(ss, {"uint2 u_vram_offset", "uint u_skip_x", "uint u_line_skip"}, true);
 #else
@@ -3154,7 +3154,6 @@ ed -s 'src/core/gpu_hw_shadergen.cpp' <<'PATCHEND'
 .
 wq
 PATCHEND
-truncate -s -1 'src/core/gpu_hw_shadergen.cpp'
 # Modify: src/core/gpu_hw_texture_cache.cpp
 ed -s 'src/core/gpu_hw_texture_cache.cpp' <<'PATCHEND'
 3509s/fals/tru/
@@ -5506,14 +5505,14 @@ wq
 PATCHEND
 # Modify: src/core/video_presenter.cpp
 ed -s 'src/core/video_presenter.cpp' <<'PATCHEND'
-1752s/^  //
-1791,1793s/^  //
-1795,1802s/^  //
-1804,1809d
-1794d
-1764,1790d
-1757d
-1756a
+1754s/^  //
+1793,1795s/^  //
+1797,1804s/^  //
+1806,1811d
+1796d
+1766,1792d
+1759d
+1758a
 }
 
 void VideoPresenter::ReloadPostProcessingSettings(bool display, bool internal, bool reload_shaders)
@@ -5521,12 +5520,12 @@ void VideoPresenter::ReloadPostProcessingSettings(bool display, bool internal, b
   if (!display)
     return;
 .
-1745,1751d
-1707,1742d
-1605a
+1747,1753d
+1709,1744d
+1607a
 #endif
 .
-1600,1602d
+1602,1604d
 1486a
 #ifdef __LIBRETRO__
   return true;
@@ -16533,6 +16532,9 @@ void LibretroHost::UpdateVariables(bool force)
   if (GetVariable("goosestation_gpu_software_readbacks", &value))
     si.SetBoolValue("GPU", "UseSoftwareRendererForReadbacks", std::strcmp(value, "true") == 0);
 
+  if (GetVariable("goosestation_gpu_software_memory_states", &value))
+    si.SetBoolValue("GPU", "UseSoftwareRendererForMemoryStates", std::strcmp(value, "true") == 0);
+
   // =====================================================================
   // PGXP
   // =====================================================================
@@ -16936,6 +16938,36 @@ void LibretroHost::UpdateVariables(bool force)
   if (GetVariable("goosestation_texture_convert_copies_to_writes", &value))
     si.SetBoolValue("TextureReplacements", "ConvertCopiesToWrites", std::strcmp(value, "true") == 0);
 
+  if (GetVariable("goosestation_texture_max_hash_cache_entries", &value))
+    si.SetUIntValue("TextureReplacements", "MaxHashCacheEntries", static_cast<u32>(std::atoi(value)));
+
+  if (GetVariable("goosestation_texture_max_hash_cache_vram_mb", &value))
+    si.SetUIntValue("TextureReplacements", "MaxHashCacheVRAMUsageMB", static_cast<u32>(std::atoi(value)));
+
+  if (GetVariable("goosestation_texture_max_replacement_cache_vram_mb", &value))
+    si.SetUIntValue("TextureReplacements", "MaxReplacementCacheVRAMUsage", static_cast<u32>(std::atoi(value)));
+
+  if (GetVariable("goosestation_texture_max_vram_write_splits", &value))
+    si.SetUIntValue("TextureReplacements", "MaxVRAMWriteSplits", static_cast<u32>(std::atoi(value)));
+
+  if (GetVariable("goosestation_texture_max_vram_write_coalesce_width", &value))
+    si.SetUIntValue("TextureReplacements", "MaxVRAMWriteCoalesceWidth", static_cast<u32>(std::atoi(value)));
+
+  if (GetVariable("goosestation_texture_max_vram_write_coalesce_height", &value))
+    si.SetUIntValue("TextureReplacements", "MaxVRAMWriteCoalesceHeight", static_cast<u32>(std::atoi(value)));
+
+  if (GetVariable("goosestation_texture_dump_width_threshold", &value))
+    si.SetUIntValue("TextureReplacements", "DumpTextureWidthThreshold", static_cast<u32>(std::atoi(value)));
+
+  if (GetVariable("goosestation_texture_dump_height_threshold", &value))
+    si.SetUIntValue("TextureReplacements", "DumpTextureHeightThreshold", static_cast<u32>(std::atoi(value)));
+
+  if (GetVariable("goosestation_vram_write_dump_width_threshold", &value))
+    si.SetUIntValue("TextureReplacements", "DumpVRAMWriteWidthThreshold", static_cast<u32>(std::atoi(value)));
+
+  if (GetVariable("goosestation_vram_write_dump_height_threshold", &value))
+    si.SetUIntValue("TextureReplacements", "DumpVRAMWriteHeightThreshold", static_cast<u32>(std::atoi(value)));
+
   // =====================================================================
   // HACKS
   // =====================================================================
@@ -16986,6 +17018,18 @@ void LibretroHost::UpdateVariables(bool force)
 
   if (GetVariable("goosestation_gpu_show_vram", &value))
     si.SetBoolValue("Debug", "ShowVRAM", std::strcmp(value, "true") == 0);
+
+  if (GetVariable("goosestation_gpu_disable_textures", &value))
+    si.SetBoolValue("GPU", "DisableTextures", std::strcmp(value, "true") == 0);
+
+  if (GetVariable("goosestation_gpu_disable_vertex_lighting", &value))
+    si.SetBoolValue("GPU", "DisableVertexLighting", std::strcmp(value, "true") == 0);
+
+  if (GetVariable("goosestation_pcsx_expansion_region", &value))
+    si.SetBoolValue("Debug", "PCSXExpansionRegion", std::strcmp(value, "true") == 0);
+
+  if (GetVariable("goosestation_log_level", &value))
+    si.SetStringValue("Logging", "LogLevel", value);
 
   // Unlock before ApplySettings() which re-acquires the settings mutex.
   lock.unlock();
@@ -18747,7 +18791,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
     {"texture_replacements", "Texture Replacements", "Texture replacement, dumping, and caching."},
     {"hacks", "Hacks", "Emulation timing hacks and compatibility tweaks."},
     {"skip", "Skip Engine / Trainer", "Automatic loading/animation skipping and the in-game skip-rule trainer."},
-    {"advanced", "Advanced", "GPU backend feature toggles for troubleshooting."},
+    {"advanced", "Advanced", "GPU backend feature toggles, logging, and debug aids."},
     {nullptr, nullptr, nullptr},
   };
 
@@ -18820,7 +18864,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_cpu_overclock", "CPU Overclock", "Overclock",
       "Overclock or underclock the emulated CPU. May improve or break games.",
       nullptr, "system",
-      {{"25", "25% (Underclock)"}, {"50", "50% (Underclock)"}, {"75", "75% (Underclock)"}, {"100", "100% (Default)"}, {"125", "125%"}, {"150", "150%"}, {"175", "175%"}, {"200", "200%"}, {"250", "250%"}, {"300", "300%"}, {"400", "400%"}, {"500", "500%"}, {nullptr, nullptr}},
+      {{"10", "10% (Underclock)"}, {"15", "15% (Underclock)"}, {"20", "20% (Underclock)"}, {"25", "25% (Underclock)"}, {"30", "30% (Underclock)"}, {"35", "35% (Underclock)"}, {"40", "40% (Underclock)"}, {"45", "45% (Underclock)"}, {"50", "50% (Underclock)"}, {"60", "60% (Underclock)"}, {"70", "70% (Underclock)"}, {"75", "75% (Underclock)"}, {"80", "80% (Underclock)"}, {"90", "90% (Underclock)"}, {"100", "100% (Default)"}, {"110", "110%"}, {"125", "125%"}, {"133", "133%"}, {"150", "150%"}, {"175", "175%"}, {"200", "200%"}, {"225", "225%"}, {"250", "250%"}, {"275", "275%"}, {"300", "300%"}, {"350", "350%"}, {"400", "400%"}, {"450", "450%"}, {"500", "500%"}, {"550", "550%"}, {"600", "600%"}, {"650", "650%"}, {"700", "700%"}, {"750", "750%"}, {"800", "800%"}, {"850", "850%"}, {"900", "900%"}, {"950", "950%"}, {"1000", "1000%"}, {nullptr, nullptr}},
       "100"
     },
     {
@@ -18975,7 +19019,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       #ifdef __SWITCH__
 	      {{"1", "1x (Native)"}, {"2", "2x"}, {"3", "3x"}, {"4", "4x"}, {"5", "5x"}, {"6", "6x"}, {"7", "7x"}, {"8", "8x"}, {nullptr, nullptr}}
       #else
-	      {{"1", "1x (Native)"}, {"2", "2x"}, {"3", "3x"}, {"4", "4x"}, {"5", "5x"}, {"6", "6x"}, {"7", "7x"}, {"8", "8x"}, {"9", "9x"}, {"10", "10x"}, {"11", "11x"}, {"12", "12x"}, {"13", "13x"}, {"14", "14x"}, {"15", "15x"}, {"16", "16x"}, {nullptr, nullptr}}
+	      {{"1", "1x (Native)"}, {"2", "2x"}, {"3", "3x"}, {"4", "4x"}, {"5", "5x"}, {"6", "6x"}, {"7", "7x"}, {"8", "8x"}, {"9", "9x"}, {"10", "10x"}, {"11", "11x"}, {"12", "12x"}, {"13", "13x"}, {"14", "14x"}, {"15", "15x"}, {"16", "16x"}, {"18", "18x"}, {"20", "20x"}, {"24", "24x"}, {"28", "28x"}, {"32", "32x"}, {nullptr, nullptr}}
       #endif
       ,"1"
     },
@@ -19043,7 +19087,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_gpu_downsample_scale", "Downsample Scale", "DS Scale",
       "Selects the resolution scale that will be applied to the final image. 1x will downsample to the original console resolution.",
       nullptr, "video",
-      {{"1", "1x (Native)"}, {"2", "2x"}, {"3", "3x"}, {"4", "4x"}, {nullptr, nullptr}},
+      {{"1", "1x (Native)"}, {"2", "2x"}, {"3", "3x"}, {"4", "4x"}, {"5", "5x"}, {"6", "6x"}, {"7", "7x"}, {"8", "8x"}, {"10", "10x"}, {"12", "12x"}, {"16", "16x"}, {"24", "24x"}, {"32", "32x"}, {nullptr, nullptr}},
       "1"
     },
     {
@@ -19105,6 +19149,13 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
     {
       "goosestation_gpu_software_readbacks", "Software Renderer for Readbacks", "SW Readbacks",
       "Runs the software renderer in parallel for VRAM readbacks. On some systems, this may result in greater performance when using graphical enhancements with the hardware renderer.",
+      nullptr, "video",
+      {{"false", "Disabled"}, {"true", "Enabled"}, {nullptr, nullptr}},
+      "false"
+    },
+    {
+      "goosestation_gpu_software_memory_states", "Software Renderer for Save States", "SW Save States",
+      "Runs the software renderer in parallel so that rewind/run-ahead memory save states capture accurate VRAM. Costs performance, but avoids graphical corruption when restoring states with a hardware renderer.",
       nullptr, "video",
       {{"false", "Disabled"}, {"true", "Enabled"}, {nullptr, nullptr}},
       "false"
@@ -19194,7 +19245,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_pgxp_depth_clear_threshold", "PGXP Depth Clear Threshold", "Depth Threshold",
       "Determines the increase in depth that will result in the depth buffer being cleared. Can help with Z-fighting in some games.",
       nullptr, "pgxp",
-      {{"300", "300"}, {"500", "500"}, {"1000", "1000"}, {"1024", "1024"}, {"2048", "2048"}, {"4096", "4096 (Default)"}, {"8192", "8192"}, {"16384", "16384"}, {nullptr, nullptr}},
+      {{"0", "0"}, {"300", "300"}, {"500", "500"}, {"1000", "1000"}, {"1024", "1024"}, {"2048", "2048"}, {"4096", "4096 (Default)"}, {"8192", "8192"}, {"16384", "16384"}, {"32768", "32768"}, {"65535", "65535 (Max)"}, {nullptr, nullptr}},
       "4096"
     },
 
@@ -19231,30 +19282,30 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
     },
     {
       "goosestation_display_active_start_offset", "Active Start Offset", "Start Offset",
-      "Pixel offset for the left edge of the active display area. Range: -128 to 128.",
+      "Pixel offset for the left edge of the active display area.",
       nullptr, "display",
-      {{"-32", "-32"}, {"-16", "-16"}, {"-8", "-8"}, {"-4", "-4"}, {"0", "0 (Default)"}, {"4", "4"}, {"8", "8"}, {"16", "16"}, {"32", "32"}, {nullptr, nullptr}},
+      {{"-256", "-256"}, {"-128", "-128"}, {"-64", "-64"}, {"-32", "-32"}, {"-16", "-16"}, {"-8", "-8"}, {"-4", "-4"}, {"0", "0 (Default)"}, {"4", "4"}, {"8", "8"}, {"16", "16"}, {"32", "32"}, {"64", "64"}, {"128", "128"}, {"256", "256"}, {nullptr, nullptr}},
       "0"
     },
     {
       "goosestation_display_active_end_offset", "Active End Offset", "End Offset",
-      "Pixel offset for the right edge of the active display area. Range: -128 to 128.",
+      "Pixel offset for the right edge of the active display area.",
       nullptr, "display",
-      {{"-32", "-32"}, {"-16", "-16"}, {"-8", "-8"}, {"-4", "-4"}, {"0", "0 (Default)"}, {"4", "4"}, {"8", "8"}, {"16", "16"}, {"32", "32"}, {nullptr, nullptr}},
+      {{"-256", "-256"}, {"-128", "-128"}, {"-64", "-64"}, {"-32", "-32"}, {"-16", "-16"}, {"-8", "-8"}, {"-4", "-4"}, {"0", "0 (Default)"}, {"4", "4"}, {"8", "8"}, {"16", "16"}, {"32", "32"}, {"64", "64"}, {"128", "128"}, {"256", "256"}, {nullptr, nullptr}},
       "0"
     },
     {
       "goosestation_display_line_start_offset", "Line Start Offset", "Line Start",
-      "Scanline offset for the top of the display. Range: -16 to 16.",
+      "Scanline offset for the top of the display.",
       nullptr, "display",
-      {{"-16", "-16"}, {"-8", "-8"}, {"-4", "-4"}, {"-2", "-2"}, {"0", "0 (Default)"}, {"2", "2"}, {"4", "4"}, {"8", "8"}, {"16", "16"}, {nullptr, nullptr}},
+      {{"-128", "-128"}, {"-64", "-64"}, {"-32", "-32"}, {"-16", "-16"}, {"-8", "-8"}, {"-4", "-4"}, {"-2", "-2"}, {"0", "0 (Default)"}, {"2", "2"}, {"4", "4"}, {"8", "8"}, {"16", "16"}, {"32", "32"}, {"64", "64"}, {"127", "127"}, {nullptr, nullptr}},
       "0"
     },
     {
       "goosestation_display_line_end_offset", "Line End Offset", "Line End",
-      "Scanline offset for the bottom of the display. Range: -16 to 16.",
+      "Scanline offset for the bottom of the display.",
       nullptr, "display",
-      {{"-16", "-16"}, {"-8", "-8"}, {"-4", "-4"}, {"-2", "-2"}, {"0", "0 (Default)"}, {"2", "2"}, {"4", "4"}, {"8", "8"}, {"16", "16"}, {nullptr, nullptr}},
+      {{"-128", "-128"}, {"-64", "-64"}, {"-32", "-32"}, {"-16", "-16"}, {"-8", "-8"}, {"-4", "-4"}, {"-2", "-2"}, {"0", "0 (Default)"}, {"2", "2"}, {"4", "4"}, {"8", "8"}, {"16", "16"}, {"32", "32"}, {"64", "64"}, {"127", "127"}, {nullptr, nullptr}},
       "0"
     },
 
@@ -19265,14 +19316,14 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_audio_output_volume", "Output Volume", "Volume",
       "Audio output volume (0-100%).",
       nullptr, "audio",
-      {{"0", "0% (Mute)"}, {"10", "10%"}, {"20", "20%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100% (Default)"}, {nullptr, nullptr}},
+      {{"0", "0% (Mute)"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {"35", "35%"}, {"40", "40%"}, {"45", "45%"}, {"50", "50%"}, {"55", "55%"}, {"60", "60%"}, {"65", "65%"}, {"70", "70%"}, {"75", "75%"}, {"80", "80%"}, {"85", "85%"}, {"90", "90%"}, {"95", "95%"}, {"100", "100% (Default)"}, {nullptr, nullptr}},
       "100"
     },
     {
       "goosestation_audio_fast_forward_volume", "Fast Forward Volume", "FF Volume",
       "Audio volume during fast-forward (0-100%).",
       nullptr, "audio",
-      {{"0", "0% (Mute)"}, {"10", "10%"}, {"20", "20%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100% (Default)"}, {nullptr, nullptr}},
+      {{"0", "0% (Mute)"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {"35", "35%"}, {"40", "40%"}, {"45", "45%"}, {"50", "50%"}, {"55", "55%"}, {"60", "60%"}, {"65", "65%"}, {"70", "70%"}, {"75", "75%"}, {"80", "80%"}, {"85", "85%"}, {"90", "90%"}, {"95", "95%"}, {"100", "100% (Default)"}, {nullptr, nullptr}},
       "100"
     },
     {
@@ -19380,7 +19431,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_dualshock_deadzone", "Analog Stick Deadzone", "Stick Deadzone",
       "Sets the analog stick deadzone, i.e. the fraction of the stick movement which will be ignored.",
       nullptr, "input",
-      {{"0", "0%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {nullptr, nullptr}},
+      {{"0", "0%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {"35", "35%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100%"}, {nullptr, nullptr}},
       "0"
     },
     {
@@ -19394,7 +19445,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_dualshock_button_deadzone", "Button/Trigger Deadzone", "Trigger Deadzone",
       "Sets the deadzone for activating buttons/triggers via analog input.",
       nullptr, "input",
-      {{"1", "1%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {nullptr, nullptr}},
+      {{"1", "1%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100%"}, {nullptr, nullptr}},
       "25"
     },
     {
@@ -19415,14 +19466,14 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_dualshock_vibration_large", "Large Motor Vibration Bias", "Large Vibration",
       "Bias value for the large vibration motor. Increase if vibration feels too weak.",
       nullptr, "input",
-      {{"-128", "-128"}, {"-64", "-64"}, {"-32", "-32"}, {"0", "0"}, {"8", "8"}, {"16", "16"}, {"32", "32"}, {"64", "64"}, {"128", "128"}, {"255", "255"}, {nullptr, nullptr}},
+      {{"-255", "-255"}, {"-192", "-192"}, {"-128", "-128"}, {"-64", "-64"}, {"-32", "-32"}, {"0", "0"}, {"8", "8"}, {"16", "16"}, {"32", "32"}, {"64", "64"}, {"128", "128"}, {"192", "192"}, {"255", "255"}, {nullptr, nullptr}},
       "8"
     },
     {
       "goosestation_dualshock_vibration_small", "Small Motor Vibration Bias", "Small Vibration",
       "Bias value for the small vibration motor. Increase if vibration feels too weak.",
       nullptr, "input",
-      {{"-128", "-128"}, {"-64", "-64"}, {"-32", "-32"}, {"0", "0"}, {"8", "8"}, {"16", "16"}, {"32", "32"}, {"64", "64"}, {"128", "128"}, {"255", "255"}, {nullptr, nullptr}},
+      {{"-255", "-255"}, {"-192", "-192"}, {"-128", "-128"}, {"-64", "-64"}, {"-32", "-32"}, {"0", "0"}, {"8", "8"}, {"16", "16"}, {"32", "32"}, {"64", "64"}, {"128", "128"}, {"192", "192"}, {"255", "255"}, {nullptr, nullptr}},
       "8"
     },
 
@@ -19433,7 +19484,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_analogjoystick_deadzone", "Analog Stick Deadzone", "Stick Deadzone",
       "Sets the analog stick deadzone, i.e. the fraction of the stick movement which will be ignored.",
       nullptr, "input",
-      {{"0", "0%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {nullptr, nullptr}},
+      {{"0", "0%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {"35", "35%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100%"}, {nullptr, nullptr}},
       "0"
     },
     {
@@ -19465,14 +19516,14 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_negcon_steering_deadzone", "Steering Deadzone", "Steering DZ",
       "Sets the deadzone for the steering (twist) axis.",
       nullptr, "input",
-      {{"0", "0%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {nullptr, nullptr}},
+      {{"0", "0%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"95", "95%"}, {nullptr, nullptr}},
       "0"
     },
     {
       "goosestation_negcon_steering_saturation", "Steering Saturation", "Steering Sat",
       "Sets the saturation for the steering (twist) axis.",
       nullptr, "input",
-      {{"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100%"}, {"110", "110%"}, {"120", "120%"}, {"130", "130%"}, {"140", "140%"}, {"150", "150%"}, {"200", "200%"}, {nullptr, nullptr}},
+      {{"1", "1%"}, {"10", "10%"}, {"20", "20%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100%"}, {nullptr, nullptr}},
       "100"
     },
     {
@@ -19486,21 +19537,21 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_negcon_steering_scaling", "Steering Scaling", "Steering Scale",
       "Multiplier applied to the steering axis output. NeGcon only (not Rumble).",
       nullptr, "input",
-      {{"50", "50%"}, {"75", "75%"}, {"100", "100%"}, {"125", "125%"}, {"150", "150%"}, {"200", "200%"}, {"300", "300%"}, {"500", "500%"}, {"1000", "1000%"}, {nullptr, nullptr}},
+      {{"1", "1%"}, {"10", "10%"}, {"25", "25%"}, {"50", "50%"}, {"75", "75%"}, {"100", "100%"}, {"125", "125%"}, {"150", "150%"}, {"200", "200%"}, {"300", "300%"}, {"500", "500%"}, {"750", "750%"}, {"1000", "1000%"}, {nullptr, nullptr}},
       "100"
     },
     {
       "goosestation_negcon_i_deadzone", "I Button Deadzone", "I DZ",
       "Sets the deadzone for the I analog button. NeGcon only (not Rumble).",
       nullptr, "input",
-      {{"0", "0%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {nullptr, nullptr}},
+      {{"0", "0%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"95", "95%"}, {nullptr, nullptr}},
       "0"
     },
     {
       "goosestation_negcon_i_saturation", "I Button Saturation", "I Sat",
       "Sets the saturation for the I analog button.",
       nullptr, "input",
-      {{"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100%"}, {nullptr, nullptr}},
+      {{"1", "1%"}, {"10", "10%"}, {"20", "20%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100%"}, {nullptr, nullptr}},
       "100"
     },
     {
@@ -19514,21 +19565,21 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_negcon_i_scaling", "I Button Scaling", "I Scale",
       "Multiplier applied to the I analog button output.",
       nullptr, "input",
-      {{"50", "50%"}, {"75", "75%"}, {"100", "100%"}, {"125", "125%"}, {"150", "150%"}, {"200", "200%"}, {"500", "500%"}, {"1000", "1000%"}, {nullptr, nullptr}},
+      {{"1", "1%"}, {"10", "10%"}, {"25", "25%"}, {"50", "50%"}, {"75", "75%"}, {"100", "100%"}, {"125", "125%"}, {"150", "150%"}, {"200", "200%"}, {"300", "300%"}, {"500", "500%"}, {"750", "750%"}, {"1000", "1000%"}, {nullptr, nullptr}},
       "100"
     },
     {
       "goosestation_negcon_ii_deadzone", "II Button Deadzone", "II DZ",
       "Sets the deadzone for the II analog button.",
       nullptr, "input",
-      {{"0", "0%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {nullptr, nullptr}},
+      {{"0", "0%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"95", "95%"}, {nullptr, nullptr}},
       "0"
     },
     {
       "goosestation_negcon_ii_saturation", "II Button Saturation", "II Sat",
       "Sets the saturation for the II analog button.",
       nullptr, "input",
-      {{"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100%"}, {nullptr, nullptr}},
+      {{"1", "1%"}, {"10", "10%"}, {"20", "20%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100%"}, {nullptr, nullptr}},
       "100"
     },
     {
@@ -19542,21 +19593,21 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_negcon_ii_scaling", "II Button Scaling", "II Scale",
       "Multiplier applied to the II analog button output.",
       nullptr, "input",
-      {{"50", "50%"}, {"75", "75%"}, {"100", "100%"}, {"125", "125%"}, {"150", "150%"}, {"200", "200%"}, {"500", "500%"}, {"1000", "1000%"}, {nullptr, nullptr}},
+      {{"1", "1%"}, {"10", "10%"}, {"25", "25%"}, {"50", "50%"}, {"75", "75%"}, {"100", "100%"}, {"125", "125%"}, {"150", "150%"}, {"200", "200%"}, {"300", "300%"}, {"500", "500%"}, {"750", "750%"}, {"1000", "1000%"}, {nullptr, nullptr}},
       "100"
     },
     {
       "goosestation_negcon_l_deadzone", "Left Trigger Deadzone", "L DZ",
       "Sets the deadzone for the left trigger.",
       nullptr, "input",
-      {{"0", "0%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {nullptr, nullptr}},
+      {{"0", "0%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"95", "95%"}, {nullptr, nullptr}},
       "0"
     },
     {
       "goosestation_negcon_l_saturation", "Left Trigger Saturation", "L Sat",
       "Sets the saturation for the left trigger.",
       nullptr, "input",
-      {{"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100%"}, {nullptr, nullptr}},
+      {{"1", "1%"}, {"10", "10%"}, {"20", "20%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100%"}, {nullptr, nullptr}},
       "100"
     },
     {
@@ -19570,7 +19621,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_negcon_l_scaling", "Left Trigger Scaling", "L Scale",
       "Multiplier applied to the left trigger output.",
       nullptr, "input",
-      {{"50", "50%"}, {"75", "75%"}, {"100", "100%"}, {"125", "125%"}, {"150", "150%"}, {"200", "200%"}, {"500", "500%"}, {"1000", "1000%"}, {nullptr, nullptr}},
+      {{"1", "1%"}, {"10", "10%"}, {"25", "25%"}, {"50", "50%"}, {"75", "75%"}, {"100", "100%"}, {"125", "125%"}, {"150", "150%"}, {"200", "200%"}, {"300", "300%"}, {"500", "500%"}, {"750", "750%"}, {"1000", "1000%"}, {nullptr, nullptr}},
       "100"
     },
     // =====================================================================
@@ -19580,7 +19631,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_negconrumble_steering_deadzone", "Steering Deadzone", "Steering DZ",
       "Sets the deadzone for the steering (twist) axis.",
       nullptr, "input",
-      {{"0", "0%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {nullptr, nullptr}},
+      {{"0", "0%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"95", "95%"}, {nullptr, nullptr}},
       "10"
     },
     {
@@ -19594,14 +19645,14 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_negconrumble_vibration_large", "Large Motor Vibration Bias", "Large Vibration",
       "Bias value for the large vibration motor. Increase if vibration feels too weak.",
       nullptr, "input",
-      {{"-128", "-128"}, {"-64", "-64"}, {"-32", "-32"}, {"0", "0"}, {"8", "8"}, {"16", "16"}, {"32", "32"}, {"64", "64"}, {"128", "128"}, {"255", "255"}, {nullptr, nullptr}},
+      {{"-255", "-255"}, {"-192", "-192"}, {"-128", "-128"}, {"-64", "-64"}, {"-32", "-32"}, {"0", "0"}, {"8", "8"}, {"16", "16"}, {"32", "32"}, {"64", "64"}, {"128", "128"}, {"192", "192"}, {"255", "255"}, {nullptr, nullptr}},
       "8"
     },
     {
       "goosestation_negconrumble_vibration_small", "Small Motor Vibration Bias", "Small Vibration",
       "Bias value for the small vibration motor. Increase if vibration feels too weak.",
       nullptr, "input",
-      {{"-128", "-128"}, {"-64", "-64"}, {"-32", "-32"}, {"0", "0"}, {"8", "8"}, {"16", "16"}, {"32", "32"}, {"64", "64"}, {"128", "128"}, {"255", "255"}, {nullptr, nullptr}},
+      {{"-255", "-255"}, {"-192", "-192"}, {"-128", "-128"}, {"-64", "-64"}, {"-32", "-32"}, {"0", "0"}, {"8", "8"}, {"16", "16"}, {"32", "32"}, {"64", "64"}, {"128", "128"}, {"192", "192"}, {"255", "255"}, {nullptr, nullptr}},
       "8"
     },
 
@@ -19612,21 +19663,21 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_guncon_x_scale", "GunCon: X Scale", "GunCon X Scale",
       "Scales GunCon X coordinates relative to the center of the screen. Adjust if the cursor drifts left/right.",
       nullptr, "input",
-      {{"80", "80%"}, {"85", "85%"}, {"90", "90%"}, {"95", "95%"}, {"100", "100%"}, {"105", "105%"}, {"110", "110%"}, {"115", "115%"}, {"120", "120%"}, {nullptr, nullptr}},
+      {{"1", "1%"}, {"25", "25%"}, {"50", "50%"}, {"75", "75%"}, {"80", "80%"}, {"85", "85%"}, {"90", "90%"}, {"95", "95%"}, {"100", "100%"}, {"105", "105%"}, {"110", "110%"}, {"115", "115%"}, {"120", "120%"}, {"130", "130%"}, {"150", "150%"}, {"175", "175%"}, {"200", "200%"}, {nullptr, nullptr}},
       "100"
     },
     {
       "goosestation_guncon_line_offset", "GunCon: Line Offset", "GunCon V-Offset",
       "Vertical offset applied to GunCon position. Adjust if shots consistently land above/below the target.",
       nullptr, "input",
-      {{"-20", "-20"}, {"-15", "-15"}, {"-10", "-10"}, {"-5", "-5"}, {"0", "0"}, {"5", "5"}, {"10", "10"}, {"15", "15"}, {"20", "20"}, {nullptr, nullptr}},
+      {{"-128", "-128"}, {"-96", "-96"}, {"-64", "-64"}, {"-48", "-48"}, {"-32", "-32"}, {"-20", "-20"}, {"-15", "-15"}, {"-10", "-10"}, {"-5", "-5"}, {"0", "0"}, {"5", "5"}, {"10", "10"}, {"15", "15"}, {"20", "20"}, {"32", "32"}, {"48", "48"}, {"64", "64"}, {"96", "96"}, {"127", "127"}, {nullptr, nullptr}},
       "0"
     },
     {
       "goosestation_guncon_tick_offset", "GunCon: Tick Offset", "GunCon H-Offset",
       "Horizontal offset applied to GunCon position. Adjust if shots consistently land left/right of the target.",
       nullptr, "input",
-      {{"-200", "-200"}, {"-100", "-100"}, {"-50", "-50"}, {"0", "0"}, {"50", "50"}, {"100", "100"}, {"140", "140"}, {"200", "200"}, {"300", "300"}, {nullptr, nullptr}},
+      {{"-1000", "-1000"}, {"-750", "-750"}, {"-500", "-500"}, {"-350", "-350"}, {"-200", "-200"}, {"-100", "-100"}, {"-50", "-50"}, {"0", "0"}, {"50", "50"}, {"100", "100"}, {"140", "140"}, {"200", "200"}, {"300", "300"}, {"500", "500"}, {"750", "750"}, {"1000", "1000"}, {nullptr, nullptr}},
       "140"
     },
     {
@@ -19696,49 +19747,49 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_justifier_x_scale", "Justifier: X Scale", "Justifier X Scale",
       "Scales Justifier X coordinates relative to the center of the screen.",
       nullptr, "input",
-      {{"80", "80%"}, {"85", "85%"}, {"90", "90%"}, {"95", "95%"}, {"100", "100%"}, {"105", "105%"}, {"110", "110%"}, {"115", "115%"}, {"120", "120%"}, {nullptr, nullptr}},
+      {{"1", "1%"}, {"25", "25%"}, {"50", "50%"}, {"75", "75%"}, {"80", "80%"}, {"85", "85%"}, {"90", "90%"}, {"95", "95%"}, {"100", "100%"}, {"105", "105%"}, {"110", "110%"}, {"115", "115%"}, {"120", "120%"}, {"130", "130%"}, {"150", "150%"}, {"175", "175%"}, {"200", "200%"}, {nullptr, nullptr}},
       "100"
     },
     {
       "goosestation_justifier_first_line", "Justifier: Line Start Offset", "Just. V-Start",
       "Vertical offset for the first scanline the Justifier can trigger on.",
       nullptr, "input",
-      {{"-30", "-30"}, {"-20", "-20"}, {"-14", "-14"}, {"-10", "-10"}, {"-5", "-5"}, {"0", "0"}, {"5", "5"}, {"10", "10"}, {nullptr, nullptr}},
+      {{"-128", "-128"}, {"-96", "-96"}, {"-64", "-64"}, {"-48", "-48"}, {"-30", "-30"}, {"-20", "-20"}, {"-14", "-14"}, {"-10", "-10"}, {"-5", "-5"}, {"0", "0"}, {"5", "5"}, {"10", "10"}, {"20", "20"}, {"32", "32"}, {"64", "64"}, {"127", "127"}, {nullptr, nullptr}},
       "-14"
     },
     {
       "goosestation_justifier_last_line", "Justifier: Line End Offset", "Just. V-End",
       "Vertical offset for the last scanline the Justifier can trigger on.",
       nullptr, "input",
-      {{"-20", "-20"}, {"-15", "-15"}, {"-10", "-10"}, {"-8", "-8"}, {"-5", "-5"}, {"0", "0"}, {"5", "5"}, {"10", "10"}, {nullptr, nullptr}},
+      {{"-128", "-128"}, {"-96", "-96"}, {"-64", "-64"}, {"-48", "-48"}, {"-32", "-32"}, {"-20", "-20"}, {"-15", "-15"}, {"-10", "-10"}, {"-8", "-8"}, {"-5", "-5"}, {"0", "0"}, {"5", "5"}, {"10", "10"}, {"20", "20"}, {"32", "32"}, {"64", "64"}, {"127", "127"}, {nullptr, nullptr}},
       "-8"
     },
     {
       "goosestation_justifier_tick_offset", "Justifier: Tick Offset", "Just. H-Offset",
       "Horizontal offset applied to Justifier position.",
       nullptr, "input",
-      {{"-200", "-200"}, {"-100", "-100"}, {"-50", "-50"}, {"0", "0"}, {"50", "50"}, {"100", "100"}, {"200", "200"}, {"300", "300"}, {nullptr, nullptr}},
+      {{"-1000", "-1000"}, {"-750", "-750"}, {"-500", "-500"}, {"-350", "-350"}, {"-200", "-200"}, {"-100", "-100"}, {"-50", "-50"}, {"0", "0"}, {"50", "50"}, {"100", "100"}, {"200", "200"}, {"300", "300"}, {"500", "500"}, {"750", "750"}, {"1000", "1000"}, {nullptr, nullptr}},
       "50"
     },
     {
       "goosestation_justifier_oob_frames", "Justifier: Off-Screen Out-of-Bounds Frames", "Just. OOB",
       "Frames the Justifier is pointed out-of-bounds for an off-screen shot.",
       nullptr, "input",
-      {{"1", "1"}, {"3", "3"}, {"5", "5"}, {"8", "8"}, {"10", "10"}, {"15", "15"}, {"20", "20"}, {nullptr, nullptr}},
+      {{"0", "0"}, {"1", "1"}, {"3", "3"}, {"5", "5"}, {"8", "8"}, {"10", "10"}, {"15", "15"}, {"20", "20"}, {"30", "30"}, {"40", "40"}, {"60", "60"}, {"80", "80"}, {nullptr, nullptr}},
       "5"
     },
     {
       "goosestation_justifier_trigger_frames", "Justifier: Off-Screen Trigger Frames", "Just. Trigger",
       "Frames the trigger is held for an off-screen shot.",
       nullptr, "input",
-      {{"1", "1"}, {"3", "3"}, {"5", "5"}, {"8", "8"}, {"10", "10"}, {"15", "15"}, {"20", "20"}, {nullptr, nullptr}},
+      {{"0", "0"}, {"1", "1"}, {"3", "3"}, {"5", "5"}, {"8", "8"}, {"10", "10"}, {"15", "15"}, {"20", "20"}, {"30", "30"}, {"40", "40"}, {"60", "60"}, {"80", "80"}, {nullptr, nullptr}},
       "5"
     },
     {
       "goosestation_justifier_release_frames", "Justifier: Off-Screen Release Frames", "Just. Release",
       "Frames the Justifier is pointed out-of-bounds after the trigger is released, for an off-screen shot.",
       nullptr, "input",
-      {{"1", "1"}, {"3", "3"}, {"5", "5"}, {"8", "8"}, {"10", "10"}, {"15", "15"}, {"20", "20"}, {nullptr, nullptr}},
+      {{"0", "0"}, {"1", "1"}, {"3", "3"}, {"5", "5"}, {"8", "8"}, {"10", "10"}, {"15", "15"}, {"20", "20"}, {"30", "30"}, {"40", "40"}, {"60", "60"}, {"80", "80"}, {nullptr, nullptr}},
       "5"
     },
     {
@@ -19812,14 +19863,14 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_mouse_sensitivity_x", "Horizontal Sensitivity", "H-Sensitivity",
       "Adjusts the horizontal correspondence between physical and virtual mouse movement. 100% matches the original hardware.",
       nullptr, "input",
-      {{"10", "10%"}, {"20", "20%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100%"}, {"110", "110%"}, {"120", "120%"}, {"130", "130%"}, {"140", "140%"}, {"150", "150%"}, {"160", "160%"}, {"170", "170%"}, {"180", "180%"}, {"190", "190%"}, {"200", "200%"}, {nullptr, nullptr}},
+      {{"1", "1%"}, {"5", "5%"}, {"10", "10%"}, {"20", "20%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100%"}, {"110", "110%"}, {"120", "120%"}, {"130", "130%"}, {"140", "140%"}, {"150", "150%"}, {"160", "160%"}, {"170", "170%"}, {"180", "180%"}, {"190", "190%"}, {"200", "200%"}, {nullptr, nullptr}},
       "100"
     },
     {
       "goosestation_mouse_sensitivity_y", "Vertical Sensitivity", "V-Sensitivity",
       "Adjusts the vertical correspondence between physical and virtual mouse movement. 100% matches the original hardware.",
       nullptr, "input",
-      {{"10", "10%"}, {"20", "20%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100%"}, {"110", "110%"}, {"120", "120%"}, {"130", "130%"}, {"140", "140%"}, {"150", "150%"}, {"160", "160%"}, {"170", "170%"}, {"180", "180%"}, {"190", "190%"}, {"200", "200%"}, {nullptr, nullptr}},
+      {{"1", "1%"}, {"5", "5%"}, {"10", "10%"}, {"20", "20%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100%"}, {"110", "110%"}, {"120", "120%"}, {"130", "130%"}, {"140", "140%"}, {"150", "150%"}, {"160", "160%"}, {"170", "170%"}, {"180", "180%"}, {"190", "190%"}, {"200", "200%"}, {nullptr, nullptr}},
       "100"
     },
 
@@ -19830,7 +19881,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_jogcon_deadzone", "Analog Stick Deadzone", "Stick Deadzone",
       "Sets the deadzone for analog stick input on the JogCon.",
       nullptr, "input",
-      {{"0", "0%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {nullptr, nullptr}},
+      {{"0", "0%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100%"}, {nullptr, nullptr}},
       "0"
     },
     {
@@ -19844,14 +19895,14 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_jogcon_button_deadzone", "Button/Trigger Deadzone", "Trigger Deadzone",
       "Sets the deadzone for analog face buttons on the JogCon.",
       nullptr, "input",
-      {{"0", "0%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {nullptr, nullptr}},
+      {{"1", "1%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100%"}, {nullptr, nullptr}},
       "25"
     },
     {
       "goosestation_jogcon_steering_deadzone", "Steering Hold Deadzone", "Steering DZ",
       "Sets the deadzone for holding the JogCon wheel at the current position without triggering an effect.",
       nullptr, "input",
-      {{"1", "1%"}, {"3", "3%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {nullptr, nullptr}},
+      {{"1", "1%"}, {"3", "3%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"40", "40%"}, {"60", "60%"}, {"80", "80%"}, {"100", "100%"}, {nullptr, nullptr}},
       "3"
     },
 
@@ -19862,7 +19913,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_ddgo_deadzone", "Analog Stick Deadzone", "Stick Deadzone",
       "Sets the deadzone for analog stick input on the DD Go controller.",
       nullptr, "input",
-      {{"0", "0%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {nullptr, nullptr}},
+      {{"0", "0%"}, {"5", "5%"}, {"10", "10%"}, {"15", "15%"}, {"20", "20%"}, {"25", "25%"}, {"30", "30%"}, {"40", "40%"}, {"50", "50%"}, {"60", "60%"}, {"70", "70%"}, {"80", "80%"}, {"90", "90%"}, {"100", "100%"}, {nullptr, nullptr}},
       "0"
     },
     {
@@ -19876,14 +19927,14 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_ddgo_power_transition", "Power Transition Frames", "Power Trans.",
       "Frames the DD Go controller reports a transitioning state when changing power level.",
       nullptr, "input",
-      {{"0", "0"}, {"5", "5"}, {"10", "10"}, {"15", "15"}, {"20", "20"}, {"30", "30"}, {nullptr, nullptr}},
+      {{"0", "0"}, {"5", "5"}, {"10", "10"}, {"15", "15"}, {"20", "20"}, {"30", "30"}, {"40", "40"}, {"60", "60"}, {"80", "80"}, {"120", "120"}, {"180", "180"}, {"255", "255"}, {nullptr, nullptr}},
       "10"
     },
     {
       "goosestation_ddgo_brake_transition", "Brake Transition Frames", "Brake Trans.",
       "Frames the DD Go controller reports a transitioning state when changing brake level.",
       nullptr, "input",
-      {{"0", "0"}, {"5", "5"}, {"10", "10"}, {"15", "15"}, {"20", "20"}, {"30", "30"}, {nullptr, nullptr}},
+      {{"0", "0"}, {"5", "5"}, {"10", "10"}, {"15", "15"}, {"20", "20"}, {"30", "30"}, {"40", "40"}, {"60", "60"}, {"80", "80"}, {"120", "120"}, {"180", "180"}, {"255", "255"}, {nullptr, nullptr}},
       "10"
     },
 
@@ -20098,6 +20149,76 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       {{"false", "Disabled"}, {"true", "Enabled"}, {nullptr, nullptr}},
       "false"
     },
+    {
+      "goosestation_texture_max_hash_cache_entries", "Max Hash Cache Entries", "Hash Cache Entries",
+      "Maximum number of hashed guest textures kept in the texture cache. Raise for games that thrash the cache.",
+      nullptr, "texture_replacements",
+      {{"256", "256"}, {"512", "512"}, {"1200", "1200 (Default)"}, {"2048", "2048"}, {"4096", "4096"}, {"8192", "8192"}, {"16384", "16384"}, {nullptr, nullptr}},
+      "1200"
+    },
+    {
+      "goosestation_texture_max_hash_cache_vram_mb", "Max Hash Cache VRAM (MB)", "Hash Cache VRAM",
+      "VRAM budget for the guest texture hash cache.",
+      nullptr, "texture_replacements",
+      {{"128", "128 MB"}, {"256", "256 MB"}, {"512", "512 MB"}, {"1024", "1024 MB"}, {"2048", "2048 MB (Default)"}, {"4096", "4096 MB"}, {"8192", "8192 MB"}, {nullptr, nullptr}},
+      "2048"
+    },
+    {
+      "goosestation_texture_max_replacement_cache_vram_mb", "Max Replacement Cache VRAM (MB)", "Replace Cache VRAM",
+      "VRAM budget for decoded replacement textures.",
+      nullptr, "texture_replacements",
+      {{"64", "64 MB"}, {"128", "128 MB"}, {"256", "256 MB"}, {"512", "512 MB (Default)"}, {"1024", "1024 MB"}, {"2048", "2048 MB"}, {"4096", "4096 MB"}, {nullptr, nullptr}},
+      "512"
+    },
+    {
+      "goosestation_texture_max_vram_write_splits", "Max VRAM Write Splits", "VRAM Write Splits",
+      "Number of times a VRAM write can be split before it is no longer tracked for replacement. Needed for games that overwrite texture data in pieces, e.g. Gran Turismo.",
+      nullptr, "texture_replacements",
+      {{"0", "0 (Default)"}, {"1", "1"}, {"2", "2"}, {"4", "4"}, {"8", "8"}, {"16", "16"}, {"32", "32"}, {"64", "64"}, {nullptr, nullptr}},
+      "0"
+    },
+    {
+      "goosestation_texture_max_vram_write_coalesce_width", "Max VRAM Write Coalesce Width", "Coalesce Width",
+      "Maximum width of an incoming VRAM write that will be merged with the write to its left.",
+      nullptr, "texture_replacements",
+      {{"0", "0 (Default)"}, {"16", "16"}, {"32", "32"}, {"64", "64"}, {"128", "128"}, {"256", "256"}, {"512", "512"}, {"1024", "1024"}, {nullptr, nullptr}},
+      "0"
+    },
+    {
+      "goosestation_texture_max_vram_write_coalesce_height", "Max VRAM Write Coalesce Height", "Coalesce Height",
+      "Maximum height of an incoming VRAM write that will be merged with the write above it.",
+      nullptr, "texture_replacements",
+      {{"0", "0 (Default)"}, {"16", "16"}, {"32", "32"}, {"64", "64"}, {"128", "128"}, {"256", "256"}, {"512", "512"}, {"1024", "1024"}, {nullptr, nullptr}},
+      "0"
+    },
+    {
+      "goosestation_texture_dump_width_threshold", "Dump Texture Width Threshold", "Dump Min Width",
+      "Textures narrower than this are not dumped.",
+      nullptr, "texture_replacements",
+      {{"0", "0"}, {"8", "8"}, {"16", "16 (Default)"}, {"24", "24"}, {"32", "32"}, {"64", "64"}, {"128", "128"}, {nullptr, nullptr}},
+      "16"
+    },
+    {
+      "goosestation_texture_dump_height_threshold", "Dump Texture Height Threshold", "Dump Min Height",
+      "Textures shorter than this are not dumped.",
+      nullptr, "texture_replacements",
+      {{"0", "0"}, {"8", "8"}, {"16", "16 (Default)"}, {"24", "24"}, {"32", "32"}, {"64", "64"}, {"128", "128"}, {nullptr, nullptr}},
+      "16"
+    },
+    {
+      "goosestation_vram_write_dump_width_threshold", "Dump VRAM Write Width Threshold", "VRAM Min Width",
+      "VRAM writes narrower than this are not dumped.",
+      nullptr, "texture_replacements",
+      {{"0", "0"}, {"16", "16"}, {"32", "32"}, {"64", "64"}, {"128", "128 (Default)"}, {"256", "256"}, {"512", "512"}, {nullptr, nullptr}},
+      "128"
+    },
+    {
+      "goosestation_vram_write_dump_height_threshold", "Dump VRAM Write Height Threshold", "VRAM Min Height",
+      "VRAM writes shorter than this are not dumped.",
+      nullptr, "texture_replacements",
+      {{"0", "0"}, {"16", "16"}, {"32", "32"}, {"64", "64"}, {"128", "128 (Default)"}, {"256", "256"}, {"512", "512"}, {nullptr, nullptr}},
+      "128"
+    },
 
     // =====================================================================
     // HACKS
@@ -20106,28 +20227,28 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_dma_max_slice_ticks", "DMA Max Slice Ticks", "DMA Slice",
       "Maximum number of ticks per DMA transfer slice. Lower values improve timing accuracy.",
       nullptr, "hacks",
-      {{"100", "100"}, {"200", "200"}, {"500", "500"}, {"1000", "1000 (Default)"}, {"2000", "2000"}, {"5000", "5000"}, {"10000", "10000"}, {nullptr, nullptr}},
+      {{"1", "1"}, {"10", "10"}, {"50", "50"}, {"100", "100"}, {"200", "200"}, {"500", "500"}, {"1000", "1000 (Default)"}, {"2000", "2000"}, {"5000", "5000"}, {"10000", "10000"}, {nullptr, nullptr}},
       "1000"
     },
     {
       "goosestation_dma_halt_ticks", "DMA Halt Ticks", "DMA Halt",
       "Number of ticks the CPU halts during DMA. Affects DMA/CPU timing interaction.",
       nullptr, "hacks",
-      {{"50", "50"}, {"100", "100 (Default)"}, {"150", "150"}, {"200", "200"}, {"500", "500"}, {"1000", "1000"}, {nullptr, nullptr}},
+      {{"1", "1"}, {"10", "10"}, {"25", "25"}, {"50", "50"}, {"100", "100 (Default)"}, {"150", "150"}, {"200", "200"}, {"500", "500"}, {"1000", "1000"}, {"2000", "2000"}, {"5000", "5000"}, {"10000", "10000"}, {nullptr, nullptr}},
       "100"
     },
     {
       "goosestation_gpu_fifo_size", "GPU FIFO Size", "GPU FIFO",
       "Size of the GPU command FIFO buffer. Affects GPU/CPU timing.",
       nullptr, "hacks",
-      {{"8", "8"}, {"16", "16 (Default)"}, {"32", "32"}, {nullptr, nullptr}},
+      {{"16", "16 (Default)"}, {"32", "32"}, {"64", "64"}, {"128", "128"}, {"256", "256"}, {"512", "512"}, {"1024", "1024"}, {"2048", "2048"}, {"4096", "4096"}, {nullptr, nullptr}},
       "16"
     },
     {
       "goosestation_gpu_max_run_ahead", "GPU Max Run-Ahead", "GPU Runahead",
       "Maximum number of ticks the GPU can run ahead of the CPU.",
       nullptr, "hacks",
-      {{"0", "0"}, {"64", "64"}, {"128", "128 (Default)"}, {"256", "256"}, {"512", "512"}, {"1024", "1024"}, {nullptr, nullptr}},
+      {{"0", "0"}, {"32", "32"}, {"64", "64"}, {"128", "128 (Default)"}, {"192", "192"}, {"256", "256"}, {"384", "384"}, {"512", "512"}, {"768", "768"}, {"1000", "1000"}, {nullptr, nullptr}},
       "128"
     },
     {
@@ -20211,6 +20332,34 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       {{"false", "Disabled"}, {"true", "Enabled"}, {nullptr, nullptr}},
       "false"
     },
+    {
+      "goosestation_gpu_disable_textures", "Disable Textures", "No Textures",
+      "Disables texturing in the emulated GPU, rendering every primitive with flat vertex colours. Debug feature.",
+      nullptr, "advanced",
+      {{"false", "Disabled"}, {"true", "Enabled"}, {nullptr, nullptr}},
+      "false"
+    },
+    {
+      "goosestation_gpu_disable_vertex_lighting", "Disable Vertex Lighting", "No Vertex Lighting",
+      "Disables vertex lighting in the emulated GPU, forcing all primitives to show raw texture colours. Debug feature.",
+      nullptr, "advanced",
+      {{"false", "Disabled"}, {"true", "Enabled"}, {nullptr, nullptr}},
+      "false"
+    },
+    {
+      "goosestation_pcsx_expansion_region", "PCSX Expansion Region", "PCSX Expansion",
+      "Enables the PCSX-Redux style expansion region, used by some homebrew for host communication.",
+      nullptr, "advanced",
+      {{"false", "Disabled"}, {"true", "Enabled"}, {nullptr, nullptr}},
+      "false"
+    },
+    {
+      "goosestation_log_level", "Log Level", "Log Level",
+      "Verbosity of core messages sent to the frontend log.",
+      nullptr, "advanced",
+      {{"None", "None"}, {"Error", "Error"}, {"Warning", "Warning"}, {"Info", "Information"}, {"Verbose", "Verbose"}, {"Dev", "Developer (Default)"}, {"Debug", "Debug"}, {"Trace", "Trace"}, {nullptr, nullptr}},
+      "Dev"
+    },
 
     // Terminator
     {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, {{nullptr, nullptr}}, nullptr},
@@ -20249,6 +20398,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_gpu_force_round_texcoords",
       "goosestation_gpu_texture_cache",
       "goosestation_gpu_software_readbacks",
+      "goosestation_gpu_software_memory_states",
       "goosestation_gpu_scaled_interlacing",
     };
     retro_core_option_display opt = {};
@@ -21402,7 +21552,7 @@ mkdir -p 'src/goosestation-libretro'
 cat > 'src/goosestation-libretro/version.h' <<'PATCHEND'
 #pragma once
 
-#define GOOSESTATION_VERSION "0.6.7"
+#define GOOSESTATION_VERSION "0.6.8"
 
 // Short SHA of the upstream DuckStation commit this core was built against.
 // Injected at build time (-DGOOSE_UPSTREAM_ID); "dev" when built without it.
@@ -21451,7 +21601,7 @@ wq
 PATCHEND
 # Modify: src/util/cd_image.cpp
 ed -s 'src/util/cd_image.cpp' <<'PATCHEND'
-350a
+440a
 std::string CDImage::GetSubImagePath(u32 index) const
 {
   return {};
@@ -21462,7 +21612,7 @@ wq
 PATCHEND
 # Modify: src/util/cd_image.h
 ed -s 'src/util/cd_image.h' <<'PATCHEND'
-279a
+285a
   // Returns the file path of the specified sub-image entry.
   virtual std::string GetSubImagePath(u32 index) const;
 
