@@ -5358,6 +5358,36 @@ void System::FreeRunaheadBridge()
   s_runahead_bridge_states.clear();
   s_runahead_bridge_state_size = 0;
 .
+2309a
+  RecordInternalFrameTime();
+
+.
+2307a
+void System::RecordInternalFrameTime()
+{
+  const GlobalTicks now = GetGlobalTickCounter();
+
+  if (s_state.internal_frame_tick_count > 0)
+  {
+    const GlobalTicks last =
+      s_state.internal_frame_ticks[(s_state.internal_frame_tick_head + INTERNAL_FPS_SAMPLES - 1) %
+                                   INTERNAL_FPS_SAMPLES];
+
+    // A backwards or absurdly long jump means the clock, not the game, moved: a reset, a state
+    // load, or a screen that simply was not being redrawn. Restart the window instead of
+    // averaging across the discontinuity. One console second is two orders of magnitude beyond
+    // any real flip interval, so nothing playable trips this.
+    if (now < last || (now - last) > static_cast<u64>(s_state.ticks_per_second))
+      s_state.internal_frame_tick_count = 0;
+  }
+
+  s_state.internal_frame_ticks[s_state.internal_frame_tick_head] = now;
+  s_state.internal_frame_tick_head = (s_state.internal_frame_tick_head + 1) % INTERNAL_FPS_SAMPLES;
+  s_state.internal_frame_tick_count =
+    std::min<u32>(s_state.internal_frame_tick_count + 1, INTERNAL_FPS_SAMPLES);
+}
+
+.
 2159d
 2158a
     ((is_duplicate_frame || (s_state.throttler_enabled && !s_state.optimal_frame_pacing &&
@@ -5391,8 +5421,62 @@ void System::FreeRunaheadBridge()
 1023a
   FreeRunaheadBridge();
 .
-170a
+517a
+}
 
+float System::GetInternalFPS()
+{
+  // Average over the flips still in the window. Both ends are emulated CPU timestamps, and
+  // ticks_per_second tracks the overclock, so the quotient is console-relative regardless of how
+  // fast (or in what sized chunks) the host is actually running the emulation.
+  const u32 samples = s_state.internal_frame_tick_count;
+  if (samples < 2)
+    return 0.0f;
+
+  const u32 newest_index = (s_state.internal_frame_tick_head + INTERNAL_FPS_SAMPLES - 1) % INTERNAL_FPS_SAMPLES;
+  const u32 oldest_index = (s_state.internal_frame_tick_head + INTERNAL_FPS_SAMPLES - samples) % INTERNAL_FPS_SAMPLES;
+  const GlobalTicks newest = s_state.internal_frame_ticks[newest_index];
+  const GlobalTicks oldest = s_state.internal_frame_ticks[oldest_index];
+
+  u64 span = newest - oldest;
+  u32 intervals = samples - 1;
+
+  // Count the frame currently on screen as well once it has outstayed the running average,
+  // otherwise a game that stops flipping (paused, or a static load screen) would report its last
+  // rate forever. The two expressions are equal at the crossover, so the reading decays smoothly.
+  const GlobalTicks now = GetGlobalTickCounter();
+  const u64 pending = (now > newest) ? (now - newest) : 0;
+  if (pending * intervals > span)
+  {
+    span += pending;
+    intervals++;
+  }
+
+  if (span == 0) [[unlikely]]
+    return 0.0f;
+
+  return static_cast<float>((static_cast<double>(intervals) * static_cast<double>(s_state.ticks_per_second)) /
+                            static_cast<double>(span));
+.
+231a
+
+  // Emulated timestamp of the last INTERNAL_FPS_SAMPLES display-buffer flips, newest at
+  // (internal_frame_tick_head - 1). See GetInternalFPS().
+  std::array<GlobalTicks, INTERNAL_FPS_SAMPLES> internal_frame_ticks = {};
+  u32 internal_frame_tick_head = 0;
+  u32 internal_frame_tick_count = 0;
+.
+223a
+
+/// Number of display-buffer flips kept in the internal (PSX-side) frame rate window. 16 flips is
+/// ~0.27s of console time at 60Hz — steady enough to read, short enough to track rate changes.
+constexpr u32 INTERNAL_FPS_SAMPLES = 16;
+.
+222a
+static void RecordInternalFrameTime();
+
+.
+171a
 #ifdef __LIBRETRO__
 static bool StartMediaCapture(std::string path, bool capture_video, bool capture_audio, u32 video_width,
                               u32 video_height)
@@ -5404,6 +5488,7 @@ static void StopMediaCapture(std::unique_ptr<MediaCapture> cap)
 {
 }
 #endif
+
 .
 28d
 wq
@@ -5466,6 +5551,11 @@ void EjectDisc();
 bool LoadStateDataFromBuffer(std::span<const u8> data, u32 version, Error* error, bool update_display);
 .
 232a
+/// Rate at which the running game is flipping its display buffer, i.e. the PSX-side "internal"
+/// frame rate. Measured against emulated console time, so it is unaffected by host speed,
+/// fast-forward, frame skipping or host stutter. Returns 0 while nothing is being flipped.
+float GetInternalFPS();
+
 /// True while a memory card data sector was accessed within the last few frames (the window the
 /// memory-card fast-forward setting keeps open). Game-agnostic signal used by the skip engine;
 /// requires the MemoryCards/FastForwardAccess setting (respects the per-game disable trait).
@@ -14880,6 +14970,28 @@ enum class FMVMode : u8
 };
 static FMVMode s_fmv_mode = FMVMode::Off;
 
+// Internal (PSX-side) FPS meter. The frontend's FPS readout measures how fast the host is running
+// the core; this reports how often the game itself flips its display buffer, which is what changes
+// when a game drops from 60 to 30. Off by default.
+enum class InternalFPSDisplay : u8
+{
+  Off,
+  Simple,   // "29.97 FPS"
+  Detailed, // adds the console refresh rate the game is flipping against
+  Graph     // adds a rolling sparkline of the last few seconds
+};
+static InternalFPSDisplay s_internal_fps_display = InternalFPSDisplay::Off;
+
+// Sparkline history. One column per INTERNAL_FPS_GRAPH_STRIDE presented frames, so the strip
+// covers ~3.2s at 60Hz. Only written while the graph mode is selected; it fills from empty.
+static constexpr u32 INTERNAL_FPS_GRAPH_COLUMNS = 48;
+static constexpr u32 INTERNAL_FPS_GRAPH_STRIDE = 4;
+static float s_internal_fps_graph[INTERNAL_FPS_GRAPH_COLUMNS] = {};
+static u32 s_internal_fps_graph_head = 0;
+static u32 s_internal_fps_graph_columns = 0;
+static float s_internal_fps_accumulator = 0.0f;
+static u32 s_internal_fps_accumulated = 0;
+
 #ifdef ENABLE_VULKAN
 // Vulkan HW rendering state
 static bool s_using_vulkan_renderer = false;
@@ -14962,6 +15074,85 @@ static int QueryAudioVideoEnable()
   if (s_environment_callback)
     s_environment_callback(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &mask);
   return mask;
+}
+
+// Draws the internal FPS meter as a libretro STATUS message. DuckStation's own Display/ShowFPS
+// overlay isn't an option here: it renders through ImGui, which this core never instantiates.
+// The value comes from System::GetInternalFPS(), which counts display-buffer flips against
+// emulated console time — unlike PerformanceCounters::GetFPS(), which divides by host wall time
+// and so is thrown off by frontend fast-forward, the skip engine's in-run frame bursts, and
+// Internal Run-Ahead replays.
+static void DrawInternalFPS()
+{
+  if (s_internal_fps_display == InternalFPSDisplay::Off || !s_environment_callback || !System::IsValid())
+    return;
+
+  const float fps = System::GetInternalFPS();
+  const float refresh = System::GetVideoFrameRate();
+
+  // The graph's bytes are reserved up front and kept out of the header's snprintf bound, so a
+  // freak FPS value can only truncate its own line — it can never eat the strip or run past the
+  // end (snprintf returns the length it *wanted*, hence the clamp).
+  constexpr size_t GRAPH_BYTES = INTERNAL_FPS_GRAPH_COLUMNS * 3 + 1; // glyphs + the newline
+  constexpr size_t HEADER_BYTES = 48;
+  char buf[HEADER_BYTES + GRAPH_BYTES + 1];
+  const int written = (s_internal_fps_display == InternalFPSDisplay::Simple) ?
+                        std::snprintf(buf, HEADER_BYTES, "%.2f FPS", fps) :
+                        std::snprintf(buf, HEADER_BYTES, "%.2f FPS / %.2f Hz", fps, refresh);
+  if (written < 0) [[unlikely]]
+    return;
+  const size_t len = std::min(static_cast<size_t>(written), HEADER_BYTES - 1);
+
+  if (s_internal_fps_display == InternalFPSDisplay::Graph)
+  {
+    // Fold every INTERNAL_FPS_GRAPH_STRIDE presented frames into one column, so the strip spans
+    // a few seconds instead of the last blink of an eye.
+    s_internal_fps_accumulator += fps;
+    if (++s_internal_fps_accumulated == INTERNAL_FPS_GRAPH_STRIDE)
+    {
+      s_internal_fps_graph[s_internal_fps_graph_head] =
+        s_internal_fps_accumulator / static_cast<float>(INTERNAL_FPS_GRAPH_STRIDE);
+      s_internal_fps_graph_head = (s_internal_fps_graph_head + 1) % INTERNAL_FPS_GRAPH_COLUMNS;
+      s_internal_fps_graph_columns =
+        std::min<u32>(s_internal_fps_graph_columns + 1, INTERNAL_FPS_GRAPH_COLUMNS);
+      s_internal_fps_accumulator = 0.0f;
+      s_internal_fps_accumulated = 0;
+    }
+
+    // One row only. Stacking rows for extra levels does not survive RetroArch's OSD: the font is
+    // proportional, so the blank cells a top row needs are far narrower than a block glyph and the
+    // decks slide out of register. Eight levels it is — which lands the rates that matter exactly,
+    // since a glyph's height is level/8 and 60/30/15 are 8/8, 4/8 and 2/8 of the refresh rate.
+    // Fixed scale on purpose: an autoscaling axis would make a steady 30 look identical to a
+    // steady 60.
+    const float scale = (refresh > 1.0f) ? (8.0f / refresh) : 0.0f;
+    char* out = buf + len;
+    *out++ = '\n';
+    for (u32 i = 0; i < s_internal_fps_graph_columns; i++)
+    {
+      const u32 index =
+        (s_internal_fps_graph_head + INTERNAL_FPS_GRAPH_COLUMNS - s_internal_fps_graph_columns + i) %
+        INTERNAL_FPS_GRAPH_COLUMNS;
+      // Never round down to nothing: the floor keeps a baseline, so the strip has a visible width
+      // even while the game is flipping nothing at all.
+      const int level = std::clamp(static_cast<int>(s_internal_fps_graph[index] * scale + 0.5f), 1, 8);
+
+      // U+2581..U+2588, "lower one eighth block" through "full block": contiguous, 3 bytes each.
+      *out++ = '\xe2';
+      *out++ = '\x96';
+      *out++ = static_cast<char>(0x80 + level);
+    }
+    *out = '\0';
+  }
+
+  struct retro_message_ext m = {};
+  m.msg = buf;
+  m.duration = 500; // re-sent every frame; short enough that it clears promptly when switched off
+  m.priority = 2;   // below the trainer report, which shares the single STATUS slot
+  m.level = RETRO_LOG_INFO;
+  m.target = RETRO_MESSAGE_TARGET_OSD;
+  m.type = RETRO_MESSAGE_TYPE_STATUS;
+  s_environment_callback(RETRO_ENVIRONMENT_SET_MESSAGE_EXT, &m);
 }
 
 } // namespace LibretroHost
@@ -16608,6 +16799,26 @@ void LibretroHost::UpdateVariables(bool force)
 
   if (GetVariable("goosestation_display_line_end_offset", &value))
     si.SetIntValue("Display", "LineEndOffset", std::atoi(value));
+
+  // GooseStation feature, not a DuckStation setting: the core draws it itself via the libretro
+  // OSD, so it just lives in a static rather than the settings layer.
+  if (GetVariable("goosestation_display_internal_fps", &value))
+  {
+    using Mode = LibretroHost::InternalFPSDisplay;
+    const Mode mode = (std::strcmp(value, "graph") == 0)      ? Mode::Graph :
+                      (std::strcmp(value, "detailed") == 0)   ? Mode::Detailed :
+                      (std::strcmp(value, "true") == 0)       ? Mode::Simple :
+                                                                Mode::Off;
+    if (mode != LibretroHost::s_internal_fps_display)
+    {
+      // Drop stale history so the strip doesn't resume with whatever was on screen last time.
+      LibretroHost::s_internal_fps_display = mode;
+      LibretroHost::s_internal_fps_graph_head = 0;
+      LibretroHost::s_internal_fps_graph_columns = 0;
+      LibretroHost::s_internal_fps_accumulator = 0.0f;
+      LibretroHost::s_internal_fps_accumulated = 0;
+    }
+  }
 
   // =====================================================================
   // AUDIO
@@ -19308,6 +19519,13 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       {{"-128", "-128"}, {"-64", "-64"}, {"-32", "-32"}, {"-16", "-16"}, {"-8", "-8"}, {"-4", "-4"}, {"-2", "-2"}, {"0", "0 (Default)"}, {"2", "2"}, {"4", "4"}, {"8", "8"}, {"16", "16"}, {"32", "32"}, {"64", "64"}, {"127", "127"}, {nullptr, nullptr}},
       "0"
     },
+    {
+      "goosestation_display_internal_fps", "Internal FPS Counter", "Internal FPS",
+      "Shows how often the game itself is flipping its display buffer, i.e. the rate it is actually rendering at, which is not the same as the frontend's frame rate. Measured in emulated console time, so fast-forward, run-ahead and the skip engine don't distort it. 'Detailed' also shows the console refresh rate. 'Graph' adds a rolling strip of the last few seconds, where a full-height bar is the console refresh rate (needs a frontend font with block glyphs).",
+      nullptr, "display",
+      {{"false", "Disabled"}, {"true", "Enabled"}, {"detailed", "Enabled (with refresh rate)"}, {"graph", "Enabled (with graph)"}, {nullptr, nullptr}},
+      "false"
+    },
 
     // =====================================================================
     // AUDIO
@@ -21025,6 +21243,9 @@ RETRO_API void retro_run(void)
 
   LibretroHost::ExecuteWithInternalRunahead();
   SkipTrainer::Update();
+  // Both of these write the frontend's single STATUS slot; the FPS meter goes first so the
+  // explicitly-toggled trainer report wins whenever it is up.
+  LibretroHost::DrawInternalFPS();
   Trainer::DrawReport();
 
   // Skip: when the rule reports we entered a skippable region, fast-forward through it
