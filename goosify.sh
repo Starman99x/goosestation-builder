@@ -714,6 +714,51 @@ mkdir -p 'data/resources'
 cat > 'data/resources/skip_rules.yaml' <<'PATCHEND'
 # GooseStation skip rules (auto-managed; the trainer appends here).
 # Per serial: optional game_name + a 'rules' list (each rcheevos start/stop + frame cap).
+SCUS-94163:
+  game_name: "Final Fantasy VII (Disc 1)"
+  rules:
+    - name: "Battle transition - Start"
+      start: "0xO513a0=1"
+      stop: "0xO513a0=0"
+      max_frames: 1500
+    - name: "Battle transition - Start Alt"
+      start: "0xS513e9=1"
+      stop: "0xS513e9=0"
+      max_frames: 1500
+    - name: "Battle transition - End"
+      start: "0xT62e44=1"
+      stop: "0xT62e44=0"
+      max_frames: 1500
+SCUS-94164:
+  game_name: "Final Fantasy VII (Disc 2)"
+  rules:
+    - name: "Battle transition - Start"
+      start: "0xO513a0=1"
+      stop: "0xO513a0=0"
+      max_frames: 1500
+    - name: "Battle transition - Start Alt"
+      start: "0xS513e9=1"
+      stop: "0xS513e9=0"
+      max_frames: 1500
+    - name: "Battle transition - End"
+      start: "0xT62e44=1"
+      stop: "0xT62e44=0"
+      max_frames: 1500
+SCUS-94165:
+  game_name: "Final Fantasy VII (Disc 3)"
+  rules:
+    - name: "Battle transition - Start"
+      start: "0xO513a0=1"
+      stop: "0xO513a0=0"
+      max_frames: 1500
+    - name: "Battle transition - Start Alt"
+      start: "0xS513e9=1"
+      stop: "0xS513e9=0"
+      max_frames: 1500
+    - name: "Battle transition - End"
+      start: "0xT62e44=1"
+      stop: "0xT62e44=0"
+      max_frames: 1500
 SCUS-94351:
   game_name: "Wipeout XL"
   rules:
@@ -724,6 +769,13 @@ SCUS-94351:
     - name: "Loading2"
       start: "0xHe02d<h40"
       stop: "0xHe02d>=h40"
+      max_frames: 1500
+SLUS-00027:
+  game_name: "Blood Omen - Legacy of Kain"
+  rules:
+    - name: "Loading"
+      start: "0xMa7d30=1"
+      stop: "0xMa7d30=0"
       max_frames: 1500
 SLUS-00747:
   game_name: "Resident Evil"
@@ -739,6 +791,54 @@ SLUS-00748:
       start: "0xN1ffa8e=1"
       stop: "0xN1ffa8e=0"
       max_frames: 1000
+SLUS-00756:
+  game_name: "Resident Evil 2 - Dual Shock Ver. (Disc 2)"
+  rules:
+    - name: "Door"
+      start: "0xNcfb2f=1"
+      stop: "0xNcfb2f=0"
+      max_frames: 1500
+SLUS-00923:
+  game_name: "Resident Evil 3 - Nemesis"
+  rules:
+    - name: "Door"
+      start: "0xHc7960>h0"
+      stop: "0xHc7960<=h0"
+      max_frames: 1500
+SLUS-01066:
+  game_name: "Tony Hawk's Pro Skater 2"
+  rules:
+    - name: "Fade"
+      start: "0xHcf5f4<h1"
+      stop: "0xHcf5f4>=h1"
+      max_frames: 200
+    - name: "Loading Screen - Title"
+      start: "N:0xX1c2314>=h80010000_0xX1c2314<h80200000"
+      stop: "O:0xX1c2314<h80010000_0xX1c2314>=h80200000"
+      max_frames: 1500
+    - name: "Loading Screen - Level"
+      start: "0xHd29a4>h0"
+      stop: "0xHd29a4<=h0"
+      max_frames: 1500
+    - name: "Loading Screen - Back"
+      start: "0xOd941c=1"
+      stop: "0xOd941c=0"
+      max_frames: 300
+SLUS-01182:
+  game_name: "Darkstone"
+  rules:
+    - name: "Save/Load"
+      start: "0xH86cc>h0"
+      stop: "0xH86cc<=h0"
+      max_frames: 1500
+    - name: "Loading - Area"
+      start: "0xM1fff0d=1"
+      stop: "0xM1fff0d=0"
+      max_frames: 1500
+    - name: "Loading - Area Alt"
+      start: "0xO1fff55=1"
+      stop: "0xO1fff55=0"
+      max_frames: 1500
 PATCHEND
 # Modify: dep/CMakeLists.txt
 ed -s 'dep/CMakeLists.txt' <<'PATCHEND'
