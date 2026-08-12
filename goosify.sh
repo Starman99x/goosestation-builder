@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Patch: a233ec1fb7f46181e77e6d2a52446ad6f0a7c54f → GooseStation 0.6.8 WORKING
+# Patch: a233ec1fb7f46181e77e6d2a52446ad6f0a7c54f → GooseStation 0.6.9 WORKING
 # M = smart ed (indent→s, del→d, add→a), A = copy file, D = rm
 set -e
 echo 'GOOSIFYING...'
@@ -2938,6 +2938,26 @@ ed -s 'src/core/gpu.cpp' <<'PATCHEND'
 #else
 
 .
+1777d
+1776a
+            static_cast<double>(s_locals.active_ticks_since_last_update) / frames_per_window);
+.
+1772,1773d
+1771a
+    (static_cast<double>(SystemTicksToGPUTicks(System::ScaleTicksToOverclock(System::MASTER_CLOCK))) *
+     (frames_per_window / static_cast<double>(ComputeVerticalFrequency())));
+.
+1769a
+  // The accumulation window spans frames_per_window frames, i.e. that many divided by the
+  // vertical frequency seconds of console time - half a second in the x2 force-timing modes.
+.
+1767d
+1766a
+  if ((frame_number % static_cast<u32>(frames_per_window)) != 0) [[likely]]
+.
+1765a
+  const double frames_per_window = s_locals.GPUSTAT.pal_mode ? 50.0 : 60.0;
+.
 1474a
 
 #ifdef __LIBRETRO__
@@ -2951,6 +2971,78 @@ u16 GPU::GetDisplayAddressStartX()
   return s_locals.crtc_state.regs.X;
 }
 #endif
+.
+1194d
+1193a
+  else if (!s_locals.GPUSTAT.pal_mode && ForcesPALTiming(force_timing))
+.
+1176d
+1175a
+  if (s_locals.GPUSTAT.pal_mode && ForcesNTSCTiming(force_timing))
+.
+1160a
+  // The video clock is the console's, regardless of which timing is being forced; only the x2
+  // modes change it. 709379/715909 CRTC ticks per 451584 system ticks == 53203425/53693175Hz.
+  const ForceVideoTimingMode force_timing = g_settings.gpu_force_video_timing;
+  s_locals.crtc_ticks_numerator =
+    (s_locals.console_is_pal ? 709379u : 715909u) * GetCRTCClockMultiplier(force_timing);
+
+.
+985d
+984a
+  mul *= u64(s_locals.crtc_ticks_numerator);
+.
+976,979d
+975a
+  const u64 den = u64(s_locals.crtc_ticks_numerator);
+  return static_cast<TickCount>((u64(gpu_ticks) * u64(451584) + u64(fractional_ticks) + (den - 1)) / den);
+.
+970d
+969a
+  // 451584 system ticks == MASTER_CLOCK / 75, so the video clock is the numerator times 75:
+  // 53693175Hz for NTSC, 53203425Hz for PAL, doubled in the x2 force-timing modes.
+  return static_cast<TickCount>(s_locals.crtc_ticks_numerator * 75u);
+.
+435a
+    // Retire the ticks accrued under the old video clock before changing it, otherwise the x2
+    // modes would convert up to a frame's worth of pending system ticks at the wrong rate.
+    if (s_locals.crtc_tick_event.IsActive())
+      SynchronizeCRTC();
+
+.
+321a
+  // CRTC ticks elapsed per 451584 system ticks, i.e. the video clock divided by 75. Derived in
+  // UpdateCRTCConfig() from the console's region and the force-timing clock multiplier.
+  u32 crtc_ticks_numerator = 715909;
+
+.
+139a
+}
+
+// Force-timing helpers. The "x2" modes double the video clock only: the line/tick counts, and
+// therefore the active picture, are unchanged, but the CRTC scans them out twice as fast
+// relative to the CPU. Since the SPU and CD-ROM stay on the (overclock-scaled) system clock,
+// and the frame throttle follows the vertical frequency, audio keeps its native rate and pitch.
+ALWAYS_INLINE constexpr u32 GetCRTCClockMultiplier(ForceVideoTimingMode mode)
+{
+  switch (mode)
+  {
+    case ForceVideoTimingMode::Autox2:
+    case ForceVideoTimingMode::NTSCx2:
+    case ForceVideoTimingMode::PALx2:
+      return 2u;
+
+    default:
+      return 1u;
+  }
+}
+ALWAYS_INLINE constexpr bool ForcesNTSCTiming(ForceVideoTimingMode mode)
+{
+  return (mode == ForceVideoTimingMode::NTSC || mode == ForceVideoTimingMode::NTSCx2);
+}
+ALWAYS_INLINE constexpr bool ForcesPALTiming(ForceVideoTimingMode mode)
+{
+  return (mode == ForceVideoTimingMode::PAL || mode == ForceVideoTimingMode::PALx2);
 .
 111d
 110a
@@ -3686,6 +3778,15 @@ ed -s 'src/core/settings.cpp' <<'PATCHEND'
   EnsureFolderExists(DataRoot); // system_dir/goosestation/ — parent for Cache
   EnsureFolderExists(Cache);    // compiled shader/texture cache
 #else
+.
+2190a
+  TRANSLATE_DISAMBIG_NOOP("Settings", "Auto-Detect x2 (100/120hz)", "ForceVideoTiming"),
+  TRANSLATE_DISAMBIG_NOOP("Settings", "NTSC x2 (120hz)", "ForceVideoTiming"),
+  TRANSLATE_DISAMBIG_NOOP("Settings", "PAL x2 (100hz)", "ForceVideoTiming"),
+.
+2182,2184d
+2181a
+  "Disabled", "NTSC", "PAL", "Autox2", "NTSCx2", "PALx2",
 .
 1684a
 #endif
@@ -5686,6 +5787,14 @@ wq
 PATCHEND
 # Modify: src/core/types.h
 ed -s 'src/core/types.h' <<'PATCHEND'
+367a
+  // "x2" variants double the video clock without changing the line/tick counts: the CRTC scans
+  // out twice as often, while the CPU, SPU and CD-ROM clocks are untouched.
+  Autox2,
+  NTSCx2,
+  PALx2,
+
+.
 75a
 #endif
 #ifdef __SWITCH__
@@ -15059,6 +15168,10 @@ static u32 s_last_geometry_height = 0;
 
 static float s_last_aspect_ratio = 4.0f / 3.0f;
 static double s_last_fps = 0.0;
+// True while a booted system owns the frontend's av_info, i.e. between the post-boot
+// SET_SYSTEM_AV_INFO sync and OnSystemStopping(). Guards the timing renegotiation in
+// OnSettingsReloaded() against the ApplySettings() that runs during teardown.
+static bool s_av_info_live = false;
 // FMV (24-bit) aspect handling. Fit4_3 reports 4:3 and lets the frontend scale it to
 // fit without distortion; Zoom16_9 crops top/bottom to strip baked-in letterbox bars of
 // 16:9 content stored in a 4:3 frame and reports 16:9.
@@ -15159,8 +15272,38 @@ static void EnsureVulkanPresentationImage(u32 width, u32 height);
 
 static float GetHardwareFrameRate()
 {
-  const bool pal = System::IsValid() ? System::IsPALRegion() : (s_console_region == ConsoleRegion::PAL);
-  return static_cast<float>(pal ? 53203425.0 / (3406.0 * 314.0) : 53693175.0 / (3413.0 * 263.0));
+  // Mirrors GPU::ComputeVerticalFrequency() for the pre-boot av_info: the video clock follows the
+  // console's region, the line and tick counts follow the forced timing, and the x2 modes double
+  // the clock. Matching the core here avoids a spurious SET_SYSTEM_AV_INFO on the first frame.
+  const bool console_pal = System::IsValid() ? System::IsPALRegion() : (s_console_region == ConsoleRegion::PAL);
+  bool timing_pal = console_pal;
+  double multiplier = 1.0;
+  switch (g_settings.gpu_force_video_timing)
+  {
+    case ForceVideoTimingMode::NTSC:
+      timing_pal = false;
+      break;
+    case ForceVideoTimingMode::PAL:
+      timing_pal = true;
+      break;
+    case ForceVideoTimingMode::Autox2:
+      multiplier = 2.0;
+      break;
+    case ForceVideoTimingMode::NTSCx2:
+      timing_pal = false;
+      multiplier = 2.0;
+      break;
+    case ForceVideoTimingMode::PALx2:
+      timing_pal = true;
+      multiplier = 2.0;
+      break;
+    default:
+      break;
+  }
+
+  const double clock = console_pal ? 53203425.0 : 53693175.0;
+  const double ticks_per_frame = timing_pal ? (3406.0 * 314.0) : (3413.0 * 263.0);
+  return static_cast<float>((clock * multiplier) / ticks_per_frame);
 }
 
 // Per-frame audio/video gating mask. RetroArch clears the VIDEO and/or AUDIO bits for frames
@@ -15327,6 +15470,7 @@ static bool PerformDeferredBoot()
     LibretroHost::s_last_geometry_height = avi.geometry.base_height;
     LibretroHost::s_last_aspect_ratio = avi.geometry.aspect_ratio;
     LibretroHost::s_last_fps = avi.timing.fps;
+    LibretroHost::s_av_info_live = true;
   }
 
   return true;
@@ -15678,6 +15822,26 @@ void Host::OnSettingsReloaded()
       s_environment_callback(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &avi);
       LibretroHost::s_last_geometry_width = avi.geometry.base_width;
       LibretroHost::s_last_geometry_height = avi.geometry.base_height;
+      LibretroHost::s_last_fps = avi.timing.fps;
+    }
+  }
+
+  // Changing the video timing at runtime (Force Video Timing, including the x2 modes) moves the
+  // refresh rate, and the frontend only learns about that through SET_SYSTEM_AV_INFO - without
+  // it RetroArch keeps pacing frames and audio for the old rate. Unlike the resolution-scale
+  // path above this is renderer-independent, so it must not be gated on the HW renderer.
+  // CheckForSettingsChanges() has already run GPU::UpdateCRTCConfig(), so the rate is current.
+  if (LibretroHost::s_av_info_live && System::IsValid())
+  {
+    struct retro_system_av_info avi;
+    retro_get_system_av_info(&avi);
+    if (avi.timing.fps != LibretroHost::s_last_fps)
+    {
+      LibretroHost::s_last_geometry_width = avi.geometry.base_width;
+      LibretroHost::s_last_geometry_height = avi.geometry.base_height;
+      LibretroHost::s_last_aspect_ratio = avi.geometry.aspect_ratio;
+      LibretroHost::s_last_fps = avi.timing.fps;
+      s_environment_callback(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &avi);
     }
   }
 }
@@ -15718,6 +15882,7 @@ void Host::OnSystemStopping()
   // from firing SET_SYSTEM_AV_INFO environment callbacks when the backend is gone.
   LibretroHost::s_hw_render_enabled = false;
   LibretroHost::s_hw_context_valid = false;
+  LibretroHost::s_av_info_live = false;
 }
 
 void Host::OnSystemDestroyed()
@@ -19410,9 +19575,9 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
     },
     {
       "goosestation_gpu_force_video_timing", "Force Video Timing", "Force Timing",
-      "Utilizes the chosen frame timing regardless of the active region. Can be used to force PAL games to run at 60Hz or NTSC games to run at 50Hz. For most games with speed tied to framerate, this will result in the game running faster or slower.",
+      "Utilizes the chosen frame timing regardless of the active region. Can be used to force PAL games to run at 60Hz or NTSC games to run at 50Hz. For most games with speed tied to framerate, this will result in the game running faster or slower. The 'x2' modes double the video clock only, giving a 100Hz/120Hz refresh with unchanged audio pitch and CD-ROM speed; games with speed tied to framerate run at double speed, and a CPU overclock of at least 200% is needed to keep up. Intended for homebrew and hacks.",
       nullptr, "video",
-      {{"Disabled", "Disabled (Auto)"}, {"NTSC", "NTSC (60Hz)"}, {"PAL", "PAL (50Hz)"}, {nullptr, nullptr}},
+      {{"Disabled", "Disabled (Auto)"}, {"NTSC", "NTSC (60Hz)"}, {"PAL", "PAL (50Hz)"}, {"Autox2", "Auto x2 (100/120Hz)"}, {"NTSCx2", "NTSC x2 (120Hz)"}, {"PALx2", "PAL x2 (100Hz)"}, {nullptr, nullptr}},
       "Disabled"
     },
     {
@@ -21648,6 +21813,19 @@ RETRO_API bool retro_load_game(const struct retro_game_info* game)
 
   LibretroHost::SetInputDescriptors();
 
+  {
+    // The frontend queries retro_get_system_av_info() as soon as this returns, so that is the
+    // av_info it will actually run with. Record it as the baseline for the runtime timing
+    // renegotiation in Host::OnSettingsReloaded(); the deferred (HW) boot path does the same.
+    struct retro_system_av_info avi;
+    retro_get_system_av_info(&avi);
+    LibretroHost::s_last_geometry_width = avi.geometry.base_width;
+    LibretroHost::s_last_geometry_height = avi.geometry.base_height;
+    LibretroHost::s_last_aspect_ratio = avi.geometry.aspect_ratio;
+    LibretroHost::s_last_fps = avi.timing.fps;
+    LibretroHost::s_av_info_live = true;
+  }
+
   LibretroLog(RETRO_LOG_INFO, "[GooseStation] %s\n", game_path ? game_path : "BIOS shell (no content)");
   return true;
 }
@@ -21873,7 +22051,7 @@ mkdir -p 'src/goosestation-libretro'
 cat > 'src/goosestation-libretro/version.h' <<'PATCHEND'
 #pragma once
 
-#define GOOSESTATION_VERSION "0.6.8"
+#define GOOSESTATION_VERSION "0.6.9"
 
 // Short SHA of the upstream DuckStation commit this core was built against.
 // Injected at build time (-DGOOSE_UPSTREAM_ID); "dev" when built without it.
@@ -25751,6 +25929,7 @@ wq
 PATCHEND
 # Modify: src/util/input_manager.h
 ed -s 'src/util/input_manager.h' <<'PATCHEND'
+29,31s/^/ /
 440a
 #endif
 .
@@ -25762,6 +25941,10 @@ inline void OnInputDeviceDisconnected(InputBindingKey, std::string_view) {}
 inline void SetMouseMode(bool, bool) {}
 inline std::optional<WindowInfo> GetTopLevelWindowInfo() { return std::nullopt; }
 #else
+.
+28d
+27a
+#if defined(_WIN32) && !defined(__LIBRETRO__)
 .
 wq
 PATCHEND
