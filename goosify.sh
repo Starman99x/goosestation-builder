@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Patch: a233ec1fb7f46181e77e6d2a52446ad6f0a7c54f → GooseStation 0.6.9 WORKING
+# Patch: 3b30876e92f28faeaba06bcfa562939c7107961e → GooseStation 0.6.9 WORKING
 # M = smart ed (indent→s, del→d, add→a), A = copy file, D = rm
 set -e
 echo 'GOOSIFYING...'
@@ -7,6 +7,7 @@ echo 'GOOSIFYING...'
 # Modify: .gitignore
 ed -s '.gitignore' <<'PATCHEND'
 51a
+
 .claude/
 .clangd
 .
@@ -231,7 +232,7 @@ cat > 'CMakeModules/GooseLibretroLinking.cmake' <<'PATCHEND'
 #
 # GOOSE_LIBRETRO_STATIC_DEPS is set by the linux-static Makefile target; it both
 # enables this static-link path and (via the compile definition below) flips the
-# matching #if branches in gpu_device.cpp from dlopen to direct symbol binding.
+# matching #if branches in dyn_libs.cpp from dlopen to direct symbol binding.
 
 if(NOT BUILD_LIBRETRO)
   return()
@@ -289,14 +290,27 @@ find_package(cpuinfo REQUIRED)
 # Switch portlibs ship only static targets (zstd::libzstd_static,
 # libjpeg-turbo::jpeg-static). Wrap them so the rest of the codebase, which
 # wires zstd::libzstd_shared / libjpeg-turbo::jpeg, links transparently.
+#
+# The shim has to copy INTERFACE_INCLUDE_DIRECTORIES instead of inheriting it through the
+# INTERFACE link, because upstream's src/util/CMakeLists.txt now reads that property off these
+# targets directly; when it is unset, get_target_property() hands back "<VAR>-NOTFOUND" and
+# CMake fails at generate time with that string used as an include directory.
+function(goose_wrap_static_target alias real)
+  add_library(${alias} INTERFACE IMPORTED GLOBAL)
+  target_link_libraries(${alias} INTERFACE ${real})
+  get_target_property(_includes ${real} INTERFACE_INCLUDE_DIRECTORIES)
+  if(NOT _includes)
+    set(_includes "")
+  endif()
+  set_target_properties(${alias} PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${_includes}")
+endfunction()
+
 if(SWITCH)
   if(TARGET zstd::libzstd_static AND NOT TARGET zstd::libzstd_shared)
-    add_library(zstd::libzstd_shared INTERFACE IMPORTED)
-    target_link_libraries(zstd::libzstd_shared INTERFACE zstd::libzstd_static)
+    goose_wrap_static_target(zstd::libzstd_shared zstd::libzstd_static)
   endif()
   if(TARGET libjpeg-turbo::jpeg-static AND NOT TARGET libjpeg-turbo::jpeg)
-    add_library(libjpeg-turbo::jpeg INTERFACE IMPORTED)
-    target_link_libraries(libjpeg-turbo::jpeg INTERFACE libjpeg-turbo::jpeg-static)
+    goose_wrap_static_target(libjpeg-turbo::jpeg libjpeg-turbo::jpeg-static)
   endif()
 endif()
 
@@ -376,9 +390,13 @@ endif()
 # satisfy CMake's link-time target resolution without pulling in the real
 # libraries.
 if(BUILD_LIBRETRO)
-  foreach(_gs_stub IN ITEMS plutosvg::plutosvg SoundTouch::SoundTouchDLL SDL3::SDL3 imgui libzip::zip CURL::libcurl libbacktrace::libbacktrace reshadefx)
+  foreach(_gs_stub IN ITEMS plutosvg::plutosvg SoundTouch::SoundTouchDLL SDL3::SDL3 SDL3::Headers imgui freetype libzip::zip CURL::libcurl libbacktrace::libbacktrace reshadefx)
     if(NOT TARGET ${_gs_stub})
       add_library(${_gs_stub} INTERFACE IMPORTED)
+      # The upstream verbatim src/util/CMakeLists.txt reads INTERFACE_INCLUDE_DIRECTORIES off
+      # several of these; leave the property set-but-empty so get_target_property() yields ""
+      # rather than a "<VAR>-NOTFOUND" string that would be added as a bogus include path.
+      set_target_properties(${_gs_stub} PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "")
     endif()
   endforeach()
 endif()
@@ -1180,15 +1198,15 @@ wq
 PATCHEND
 # Modify: src/common/dynamic_library.cpp
 ed -s 'src/common/dynamic_library.cpp' <<'PATCHEND'
-181a
+146a
 #elif defined(__SWITCH__)
   return nullptr;
 .
-171a
+136a
 #elif defined(__SWITCH__)
   // no dynamic loading on Switch
 .
-121a
+101a
 #elif defined(__SWITCH__)
   Error::SetStringView(error, "Dynamic loading not supported on Switch");
   return false;
@@ -1216,8 +1234,8 @@ PATCHEND
 # Modify: src/common/fifo_queue.h
 ed -s 'src/common/fifo_queue.h' <<'PATCHEND'
 11s/MSC_VER/WIN32/
-222s/MSC_VER/WIN32/
-244s/MSC_VER/WIN32/
+232s/MSC_VER/WIN32/
+254s/MSC_VER/WIN32/
 wq
 PATCHEND
 # Modify: src/common/file_system.cpp
@@ -1941,7 +1959,7 @@ wq
 PATCHEND
 # Modify: src/core/CMakeLists.txt
 ed -s 'src/core/CMakeLists.txt' <<'PATCHEND'
-227a
+230a
 
 include("${CMAKE_SOURCE_DIR}/CMakeModules/GooseCoreOverrides.cmake")
 .
@@ -1949,19 +1967,19 @@ wq
 PATCHEND
 # Modify: src/core/achievements.h
 ed -s 'src/core/achievements.h' <<'PATCHEND'
-157s/Current//
-173s/IconURL/BadgePath/
-222a
+158s/Current//
+174s/IconURL/BadgePath/
+226a
 #endif // !__LIBRETRO__
 .
-193d
-169d
-168a
+197d
+170d
+169a
 const char* GetLoggedInUserName();
 .
-165,167d
-153d
-152a
+166,168d
+154d
+153a
 const std::string& GetGameIconURL();
 
 /// Returns the path for the current icon of the game
@@ -2055,7 +2073,7 @@ inline void OnRAIntegrationMenuChanged() {}
 PATCHEND
 # Modify: src/core/analog_controller.cpp
 ed -s 'src/core/analog_controller.cpp' <<'PATCHEND'
-371a
+368a
     if (s_vibration_callback)
       s_vibration_callback(m_index, motor, hvalue);
 .
@@ -2073,12 +2091,12 @@ PATCHEND
 # Modify: src/core/bios.cpp
 ed -s 'src/core/bios.cpp' <<'PATCHEND'
 212s/^/  /
-470d
-469a
+468d
+467a
     if (fd.Size != BIOS_SIZE && fd.Size != BIOS_SIZE_HALF && fd.Size != BIOS_SIZE_PS2 && fd.Size != BIOS_SIZE_PS3)
 .
-409d
-408a
+412d
+411a
     if (fd.Size != BIOS_SIZE && fd.Size != BIOS_SIZE_HALF && fd.Size != BIOS_SIZE_PS2 && fd.Size != BIOS_SIZE_PS3)
 .
 212a
@@ -2103,8 +2121,8 @@ ed -s 'src/core/bios.cpp' <<'PATCHEND'
   if (size != BIOS_SIZE && size != BIOS_SIZE_HALF && size != BIOS_SIZE_PS2 && size != BIOS_SIZE_PS3)
 .
 138a
-  {"PSX-XBOO (nocash PSX BIOS)", ConsoleRegion::Auto, false, ImageInfo::FastBootPatch::Unsupported, 200, MakeHashFromString("fa20b6f2cf54b6825209d6b40ec91c15")},
-  {"PSX-XBOO (nocash PSX BIOS, 256K)", ConsoleRegion::Auto, false, ImageInfo::FastBootPatch::Unsupported, 200, MakeHashFromString("6d2d7d64d5a6a9dfe86b514f10046313")},
+  {"PSX-XBOO (nocash PSX BIOS)", nullptr, nullptr, ConsoleRegion::Auto, false, ImageInfo::FastBootPatch::Unsupported, 200, MakeHashFromString("fa20b6f2cf54b6825209d6b40ec91c15")},
+  {"PSX-XBOO (nocash PSX BIOS, 256K)", nullptr, nullptr, ConsoleRegion::Auto, false, ImageInfo::FastBootPatch::Unsupported, 200, MakeHashFromString("6d2d7d64d5a6a9dfe86b514f10046313")},
 .
 wq
 PATCHEND
@@ -2117,8 +2135,8 @@ wq
 PATCHEND
 # Modify: src/core/bus.cpp
 ed -s 'src/core/bus.cpp' <<'PATCHEND'
-547d
-546a
+541d
+540a
   // Return nullptr for I/O pages so the recompiler can use a cbz (compare-
   // and-branch-on-zero) check instead of relying on a page fault. On slow
   // ARM CPUs, a cbz+fallback is orders of magnitude cheaper than a kernel
@@ -2215,7 +2233,7 @@ wq
 PATCHEND
 # Modify: src/core/cheats.cpp
 ed -s 'src/core/cheats.cpp' <<'PATCHEND'
-4690a
+4711a
 
 void Cheats::SetLibretroCheat(unsigned index, bool enabled, const char* code_string)
 {
@@ -2272,21 +2290,21 @@ void Cheats::ClearLibretroCheats()
   }
 }
 .
-1172a
+1188a
   }
   for (const auto& [index, cheat] : s_locals.libretro_cheats)
   {
     if (cheat.enabled && cheat.code->HasRestorableOnDisableEffects())
       cheat.code->Apply();
 .
-1140a
+1156a
   for (const auto& [index, cheat] : s_locals.libretro_cheats)
   {
     if (cheat.enabled)
       cheat.code->ApplyOnDisable(&ret);
   }
 .
-1133a
+1149a
 
   for (const auto& [index, cheat] : s_locals.libretro_cheats)
   {
@@ -2294,10 +2312,10 @@ void Cheats::ClearLibretroCheats()
       cheat.code->Apply();
   }
 .
-1003a
+1019a
   s_locals.libretro_cheats.clear();
 .
-225a
+234a
 
   struct LibretroCheat
   {
@@ -2306,26 +2324,41 @@ void Cheats::ClearLibretroCheats()
   };
   std::map<unsigned, LibretroCheat> libretro_cheats;
 .
-159a
+168a
 #else
   ALWAYS_INLINE bool IsOpen() const { return false; }
   bool Open(bool) { return false; }
   std::optional<std::string> ReadFile(const char*) const { return std::nullopt; }
+  void Close() {}
 #endif
 .
-106a
+107a
 #ifndef __LIBRETRO__
 .
-28a
+29a
 
 #include <algorithm>
 #include <map>
+.
+19a
+#endif
+.
+18a
+#ifndef __LIBRETRO__
+.
+16a
+#endif
+.
+15a
+// The zip-backed cheat/patch archives are compiled out of the libretro core (RetroArch owns
+// cheats there), and libzip's headers are not present in the core's build containers.
+#ifndef __LIBRETRO__
 .
 wq
 PATCHEND
 # Modify: src/core/cheats.h
 ed -s 'src/core/cheats.h' <<'PATCHEND'
-185a
+188a
 void SetLibretroCheat(unsigned index, bool enabled, const char* code);
 void ClearLibretroCheats();
 
@@ -2343,73 +2376,73 @@ wq
 PATCHEND
 # Modify: src/core/core.cpp
 ed -s 'src/core/core.cpp' <<'PATCHEND'
-772d
-771a
+782d
+781a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-718d
-717a
+726d
+725a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-339a
+347a
 #endif
 .
-338a
+346a
 #ifndef __LIBRETRO__
 .
-251d
-250a
+259d
+258a
 #if !defined(__ANDROID__) || defined(__LIBRETRO__)
 .
-133d
-132a
+141d
+140a
 #if !defined(__ANDROID__) || defined(__LIBRETRO__)
 .
-48d
-47a
+49d
+48a
 #include <shlobj.h>
 .
 wq
 PATCHEND
 # Modify: src/core/cpu_code_cache.cpp
 ed -s 'src/core/cpu_code_cache.cpp' <<'PATCHEND'
-1823d
-1822a
+1855d
+1854a
   // Track the faulting guest PC so future compilations skip fastmem for this
   // site. The backpatched instruction (now a jump to the slow-path thunk) stays
   // in place — no block invalidation needed. The block keeps running.
 .
-1807,1820d
-1792a
+1839,1852d
+1824a
   }
 .
-1791a
+1823a
   {
     WARNING_LOG("HandleFastmemException: no backpatch info for PC={} (fault={})", exception_pc, fault_address);
 .
-1789a
+1821a
   // Backpatch keys are RX/logical addresses on all platforms. On Switch with
   // dual-mapped JIT, vixl's CodeBuffer is reset with the RX address so cursor
   // queries (which become AddLoadStoreInfo's key) match the kernel-reported
   // exception_pc — no translation needed at lookup time.
 .
-1529d
-1528a
+1561d
+1560a
       std::memset(MemMap::GetJITWritePointer(s_locals.far_code_ptr), 0, s_locals.far_code_used);
 .
-1523d
-1522a
+1555d
+1554a
       std::memset(MemMap::GetJITWritePointer(s_locals.code_ptr), 0, s_locals.code_used);
 .
-1428a
+1460a
   // Flush dcache/icache for the new code range before linking it into the LUT.
   // Required now that EndCodeWrite no longer does a global jitTransition* flush.
   MemMap::FlushInstructionCache(const_cast<void*>(block->host_code), block->host_code_size);
 .
-688a
+702a
 #endif
 .
-686a
+700a
 #ifdef __SWITCH__
   // AliasCode mirrors on Switch only support R+W or R+X — there is no cheap
   // RO state. WriteProtect SMC would need to unmap+remap the mirror per
@@ -2417,11 +2450,11 @@ ed -s 'src/core/cpu_code_cache.cpp' <<'PATCHEND'
   return PageProtectionMode::ManualCheck;
 #else
 .
-226a
+240a
   PageFaultHandler::Uninstall();
 .
-62d
-61a
+63d
+62a
 static constexpr u32 RECOMPILER_FAR_CODE_CACHE_SIZE = 8 * 1024 * 1024;
 #elif defined(__SWITCH__)
 static constexpr u32 RECOMPILER_CODE_CACHE_SIZE = 32 * 1024 * 1024;
@@ -2431,13 +2464,13 @@ wq
 PATCHEND
 # Modify: src/core/cpu_core.cpp
 ed -s 'src/core/cpu_core.cpp' <<'PATCHEND'
-435a
+438a
 #endif
 .
+429d
 426d
-423d
-420,421d
-417a
+423,424d
+420a
 #ifndef __LIBRETRO__
 .
 12a
@@ -2640,11 +2673,11 @@ wq
 PATCHEND
 # Modify: src/core/dma.cpp
 ed -s 'src/core/dma.cpp' <<'PATCHEND'
-999a
+1005a
 
 #endif
 .
-934a
+940a
 #ifdef __LIBRETRO__
   return;
 #else
@@ -2795,7 +2828,7 @@ wq
 PATCHEND
 # Modify: src/core/game_database.h
 ed -s 'src/core/game_database.h' <<'PATCHEND'
-231a
+232a
 #ifdef __LIBRETRO__
 struct ControllerFallbackRecord
 {
@@ -2813,15 +2846,15 @@ wq
 PATCHEND
 # Modify: src/core/game_list.h
 ed -s 'src/core/game_list.h' <<'PATCHEND'
-202a
+199a
 #endif // !__LIBRETRO__
 .
-189a
+186a
 std::string GetAchievementGameBadgePath(u32 game_id);
 void UpdateAchievementBadgeName(u32 game_id, std::string_view badge_name);
 .
-184d
-183a
+181d
+180a
 void UpdateAchievementData(const std::span<u8, 16> hash, u32 game_id, u32 num_achievements, u32 num_unlocked,
 .
 4a
@@ -2898,7 +2931,7 @@ inline void OnGameListEntriesChanged(std::span<const u32> changed_indices) {}
 PATCHEND
 # Modify: src/core/gdb_server.h
 ed -s 'src/core/gdb_server.h' <<'PATCHEND'
-27a
+34a
 #endif // !__LIBRETRO__
 .
 8d
@@ -2927,38 +2960,38 @@ inline void OnSystemResumed() {}
 PATCHEND
 # Modify: src/core/gpu.cpp
 ed -s 'src/core/gpu.cpp' <<'PATCHEND'
-1450s/ALWAYS_INLINE //
-3926a
+1462s/ALWAYS_INLINE //
+3949a
 
 #endif
 .
-3874a
+3897a
 #ifdef __LIBRETRO__
   return;
 #else
 
 .
-1777d
-1776a
+1789d
+1788a
             static_cast<double>(s_locals.active_ticks_since_last_update) / frames_per_window);
 .
-1772,1773d
-1771a
+1784,1785d
+1783a
     (static_cast<double>(SystemTicksToGPUTicks(System::ScaleTicksToOverclock(System::MASTER_CLOCK))) *
      (frames_per_window / static_cast<double>(ComputeVerticalFrequency())));
 .
-1769a
+1781a
   // The accumulation window spans frames_per_window frames, i.e. that many divided by the
   // vertical frequency seconds of console time - half a second in the x2 force-timing modes.
 .
-1767d
-1766a
+1779d
+1778a
   if ((frame_number % static_cast<u32>(frames_per_window)) != 0) [[likely]]
 .
-1765a
+1777a
   const double frames_per_window = s_locals.GPUSTAT.pal_mode ? 50.0 : 60.0;
 .
-1474a
+1486a
 
 #ifdef __LIBRETRO__
 bool GPU::IsDisplayAreaColorDepth24()
@@ -2972,15 +3005,15 @@ u16 GPU::GetDisplayAddressStartX()
 }
 #endif
 .
-1194d
-1193a
+1206d
+1205a
   else if (!s_locals.GPUSTAT.pal_mode && ForcesPALTiming(force_timing))
 .
-1176d
-1175a
+1188d
+1187a
   if (s_locals.GPUSTAT.pal_mode && ForcesNTSCTiming(force_timing))
 .
-1160a
+1172a
   // The video clock is the console's, regardless of which timing is being forced; only the x2
   // modes change it. 709379/715909 CRTC ticks per 451584 system ticks == 53203425/53693175Hz.
   const ForceVideoTimingMode force_timing = g_settings.gpu_force_video_timing;
@@ -2988,35 +3021,35 @@ u16 GPU::GetDisplayAddressStartX()
     (s_locals.console_is_pal ? 709379u : 715909u) * GetCRTCClockMultiplier(force_timing);
 
 .
-985d
-984a
+997d
+996a
   mul *= u64(s_locals.crtc_ticks_numerator);
 .
-976,979d
-975a
+988,991d
+987a
   const u64 den = u64(s_locals.crtc_ticks_numerator);
   return static_cast<TickCount>((u64(gpu_ticks) * u64(451584) + u64(fractional_ticks) + (den - 1)) / den);
 .
-970d
-969a
+982d
+981a
   // 451584 system ticks == MASTER_CLOCK / 75, so the video clock is the numerator times 75:
   // 53693175Hz for NTSC, 53203425Hz for PAL, doubled in the x2 force-timing modes.
   return static_cast<TickCount>(s_locals.crtc_ticks_numerator * 75u);
 .
-435a
+440a
     // Retire the ticks accrued under the old video clock before changing it, otherwise the x2
     // modes would convert up to a frame's worth of pending system ticks at the wrong rate.
     if (s_locals.crtc_tick_event.IsActive())
       SynchronizeCRTC();
 
 .
-321a
+324a
   // CRTC ticks elapsed per 451584 system ticks, i.e. the video clock divided by 75. Derived in
   // UpdateCRTCConfig() from the console's region and the force-timing clock multiplier.
   u32 crtc_ticks_numerator = 715909;
 
 .
-139a
+142a
 }
 
 // Force-timing helpers. The "x2" modes double the video clock only: the line/tick counts, and
@@ -3044,8 +3077,8 @@ ALWAYS_INLINE constexpr bool ForcesPALTiming(ForceVideoTimingMode mode)
 {
   return (mode == ForceVideoTimingMode::PAL || mode == ForceVideoTimingMode::PALx2);
 .
-111d
-110a
+114d
+113a
 /// Exposed (non-static) so the libretro frontend can query display-off state.
 bool IsDisplayDisabled();
 .
@@ -3076,13 +3109,86 @@ wq
 PATCHEND
 # Modify: src/core/gpu_backend.cpp
 ed -s 'src/core/gpu_backend.cpp' <<'PATCHEND'
-597a
+350s/^/  /
+353s/^/  /
+360,362s/^/  /
+371,372s/^  //
+601a
 #endif
 .
-583a
+587a
 #ifdef __LIBRETRO__
     ReleaseQueuedFrame();
 #else
+.
+378d
+377a
+    result = states.size();
+.
+373a
+        return;
+.
+372a
+
+        // Free anything that was allocated.
+        for (size_t j = 0; j <= i; j++)
+        {
+          states[j].state_data.deallocate();
+          states[j].vram_texture.reset();
+.
+370d
+369a
+          }
+          backend->RestoreDeviceContext();
+          result = i;
+.
+368d
+367a
+            states[j].gpu_state_data.deallocate();
+            states[j].gpu_state_size = 0;
+.
+365,366d
+364a
+          // Keep the successfully allocated prefix. Runahead can reduce its history depth to fit
+          // actual available VRAM instead of throwing away usable states and falling back to RAM.
+          for (size_t j = i; j < states.size(); j++)
+.
+363d
+362a
+          if (backend->AllocateMemorySaveState(states[i], error))
+            continue;
+        }
+
+        if (allow_partial && i > 0)
+.
+359d
+358a
+        // A device-backed renderer may succeed after freeing pooled textures. Software libretro
+        // deliberately has no GPU device, so there is no pool to flush and no useful retry.
+        if (g_gpu_device)
+        {
+.
+352a
+    if (g_gpu_device)
+.
+350a
+      else
+        states[i].vram_texture.reset();
+    }
+.
+349a
+    {
+      if (g_gpu_device)
+.
+342,343d
+341a
+  size_t result = 0;
+  VideoThread::RunOnThreadAndSync([states, error, allow_partial, &result]() {
+.
+340d
+339a
+size_t GPUBackend::AllocateMemorySaveStates(std::span<System::MemorySaveState> states, Error* error,
+                                            bool allow_partial)
 .
 128a
 #endif
@@ -3117,76 +3223,83 @@ inline void FrameDoneOnVideoThread(GPUBackend*, u32) {}
   virtual void UpdatePostProcessingSettings(bool force_reload) {}
 #else
 .
+69d
+68a
+  /// Allocates GPU storage for memory states. Returns the number of states allocated. When
+  /// allow_partial is false, failure to allocate every state releases the whole set and returns zero.
+  static size_t AllocateMemorySaveStates(std::span<System::MemorySaveState> states, Error* error,
+                                         bool allow_partial = false);
+.
 wq
 PATCHEND
 # Modify: src/core/gpu_hw.cpp
 ed -s 'src/core/gpu_hw.cpp' <<'PATCHEND'
-4454a
+4460a
 #endif
 .
-4431a
+4437a
 #ifndef __LIBRETRO__
 .
-4428a
+4434a
 #endif
 .
-4415a
+4421a
 #ifndef __LIBRETRO__
 .
-4219a
+4225a
   }
 .
-4218a
+4224a
   {
 .
-4208a
+4214a
       }
 .
-4207a
+4213a
       {
 .
-4202a
+4208a
         }
 .
-4201a
+4207a
         {
 .
-4195a
+4201a
 #endif
 .
-4181a
+4187a
 #ifndef __LIBRETRO__
 .
-4172d
-4166a
+4178d
+4172a
 #endif
 
 .
-4164a
+4170a
 #ifdef __LIBRETRO__
     const ExtractUniforms uniforms = {reinterpret_start_x, scaled_vram_offset_y, skip_x,
                                       static_cast<u32>(line_skip ? 2 : 1)};
 #else
 .
-4163a
+4169a
 #endif
 .
-4161a
+4167a
 #ifdef __LIBRETRO__
       u32 skip_x;
       u32 line_skip;
 #else
 .
-4149d
-4126a
+4155d
+4132a
 #endif
 .
-4122a
+4128a
 #ifdef __LIBRETRO__
     GPUTexture* depth_source = nullptr;
 #else
 .
-4092a
+4098a
 #if defined(__LIBRETRO__) && !defined(__APPLE__)
     // On Linux, UpdateVRAMReadTexture is needed to resolve dirty regions before display.
     // On macOS/MoltenVK, this copy causes a stale read: the CopyTextureRegion barrier doesn't
@@ -3199,51 +3312,51 @@ ed -s 'src/core/gpu_hw.cpp' <<'PATCHEND'
 #endif
 
 .
-4091a
+4097a
 #endif
 .
-4090a
+4096a
 #ifdef __LIBRETRO__
            true)
 #else
 .
+4091d
 4085d
-4079d
-4078a
+4084a
     VideoPresenter::SetDisplayDisabled();
 .
-3973a
+3979a
 #ifdef __LIBRETRO__
   SetVRAMRenderTarget();
   g_gpu_device->SetViewport(m_vram_texture->GetRect());
 #endif
 
 .
-3679a
+3686a
 
 #ifdef __LIBRETRO__
     SetVRAMRenderTarget();
     g_gpu_device->SetViewport(m_vram_texture->GetRect());
 #endif
 .
-3554a
+3561a
 #ifdef __LIBRETRO__
   SetVRAMRenderTarget();
   g_gpu_device->SetViewport(m_vram_texture->GetRect());
 #endif
 
 .
-3399a
+3406a
 #ifdef __LIBRETRO__
   SetVRAMRenderTarget();
   g_gpu_device->SetViewport(m_vram_texture->GetRect());
 #endif
 
 .
-2193a
+2200a
 #endif
 .
-2188a
+2195a
 #ifdef __LIBRETRO__
   if (texture_mode != static_cast<u8>(BatchTextureMode::Disabled))
   {
@@ -3252,10 +3365,10 @@ ed -s 'src/core/gpu_hw.cpp' <<'PATCHEND'
   }
 #else
 .
-2085a
+2092a
 #endif
 .
-2084a
+2091a
 #ifdef __LIBRETRO__
     if (false)
 #else
@@ -3291,16 +3404,16 @@ wq
 PATCHEND
 # Modify: src/core/gpu_hw.h
 ed -s 'src/core/gpu_hw.h' <<'PATCHEND'
-373a
+374a
 #endif
 .
-372a
+373a
 #ifndef __LIBRETRO__
 .
-271a
+272a
 #endif
 .
-270a
+271a
 #ifndef __LIBRETRO__
 .
 20a
@@ -3348,9 +3461,9 @@ wq
 PATCHEND
 # Modify: src/core/gpu_hw_texture_cache.cpp
 ed -s 'src/core/gpu_hw_texture_cache.cpp' <<'PATCHEND'
-3509s/fals/tru/
-3461,3464d
-3460a
+3537s/fals/tru/
+3489,3492d
+3488a
     VERBOSE_LOG("Preloading replacement textures: {} of {}", num_textures_loaded, total_textures);                     \
 .
 12d
@@ -3428,7 +3541,7 @@ wq
 PATCHEND
 # Modify: src/core/guncon.cpp
 ed -s 'src/core/guncon.cpp' <<'PATCHEND'
-232a
+234a
 }
 
 void GunCon::SetNormalizedPosition(float norm_x, float norm_y, bool offscreen)
@@ -3446,8 +3559,8 @@ void GunCon::SetNormalizedPosition(float norm_x, float norm_y, bool offscreen)
   m_injected_display_pos = GSVector2(std::clamp(norm_x, 0.0f, 1.0f) * static_cast<float>(active_rect.width()),
                                      std::clamp(norm_y, 0.0f, 1.0f) * static_cast<float>(active_rect.height()));
 .
-211d
-210a
+213d
+212a
   GSVector2 display_pos = GPU::ConvertScreenCoordinatesToDisplayCoordinates(GSVector2(window_x, window_y));
   if (m_injected_display_pos.has_value()) // [goose] host-provided normalized aim overrides the emulated pointer
   {
@@ -3459,10 +3572,10 @@ wq
 PATCHEND
 # Modify: src/core/guncon.h
 ed -s 'src/core/guncon.h' <<'PATCHEND'
-82a
+83a
   std::optional<GSVector2> m_injected_display_pos;
 .
-43a
+44a
 
   void SetNormalizedPosition(float norm_x, float norm_y, bool offscreen);
 .
@@ -3594,11 +3707,11 @@ inline void SaveCurrentSlot() {}
 PATCHEND
 # Modify: src/core/jogcon.cpp
 ed -s 'src/core/jogcon.cpp' <<'PATCHEND'
-297a
+294a
     if (s_vibration_callback)
       s_vibration_callback(m_index, 0, f_strength);
 .
-277a
+274a
       if (s_vibration_callback)
         s_vibration_callback(m_index, 0, 0.0f);
 .
@@ -3606,7 +3719,7 @@ wq
 PATCHEND
 # Modify: src/core/justifier.cpp
 ed -s 'src/core/justifier.cpp' <<'PATCHEND'
-295a
+297a
 }
 
 void Justifier::SetNormalizedPosition(float norm_x, float norm_y, bool offscreen)
@@ -3625,8 +3738,8 @@ void Justifier::SetNormalizedPosition(float norm_x, float norm_y, bool offscreen
   m_injected_display_pos = GSVector2(std::clamp(norm_x, 0.0f, 1.0f) * static_cast<float>(active_rect.width()),
                                      std::clamp(norm_y, 0.0f, 1.0f) * static_cast<float>(active_rect.height()));
 .
-222d
-221a
+224d
+223a
   GSVector2 display_pos = GPU::ConvertScreenCoordinatesToDisplayCoordinates(GSVector2(window_x, window_y));
   if (m_injected_display_pos.has_value()) // [goose] host-provided normalized aim overrides the emulated pointer
   {
@@ -3638,10 +3751,10 @@ wq
 PATCHEND
 # Modify: src/core/justifier.h
 ed -s 'src/core/justifier.h' <<'PATCHEND'
-95a
+96a
   std::optional<GSVector2> m_injected_display_pos;
 .
-46a
+47a
 
   void SetNormalizedPosition(float norm_x, float norm_y, bool offscreen);
 .
@@ -3656,11 +3769,11 @@ wq
 PATCHEND
 # Modify: src/core/mdec.cpp
 ed -s 'src/core/mdec.cpp' <<'PATCHEND'
-1192a
+1198a
 
 #endif
 .
-1163a
+1169a
 #ifdef __LIBRETRO__
   return;
 #else
@@ -3676,7 +3789,7 @@ wq
 PATCHEND
 # Modify: src/core/negcon_rumble.cpp
 ed -s 'src/core/negcon_rumble.cpp' <<'PATCHEND'
-281a
+275a
     if (s_vibration_callback)
       s_vibration_callback(m_index, motor, hvalue);
 .
@@ -3768,10 +3881,10 @@ inline bool Load(const std::string&, Error*) { return false; }
 PATCHEND
 # Modify: src/core/settings.cpp
 ed -s 'src/core/settings.cpp' <<'PATCHEND'
-2966a
+2960a
 #endif
 .
-2946a
+2939a
 #ifdef __LIBRETRO__
   // In libretro mode the frontend owns screenshots, save states, shaders, and
   // cheats. Only create dirs the core actually writes to at runtime.
@@ -3779,40 +3892,40 @@ ed -s 'src/core/settings.cpp' <<'PATCHEND'
   EnsureFolderExists(Cache);    // compiled shader/texture cache
 #else
 .
-2190a
-  TRANSLATE_DISAMBIG_NOOP("Settings", "Auto-Detect x2 (100/120hz)", "ForceVideoTiming"),
-  TRANSLATE_DISAMBIG_NOOP("Settings", "NTSC x2 (120hz)", "ForceVideoTiming"),
-  TRANSLATE_DISAMBIG_NOOP("Settings", "PAL x2 (100hz)", "ForceVideoTiming"),
+2193a
+  TRANSLATE_DISAMBIG_NOOP("Settings", "Auto-Detect x2 (100/120 Hz)", "ForceVideoTiming"),
+  TRANSLATE_DISAMBIG_NOOP("Settings", "NTSC x2 (120 Hz)", "ForceVideoTiming"),
+  TRANSLATE_DISAMBIG_NOOP("Settings", "PAL x2 (100 Hz)", "ForceVideoTiming"),
 .
-2182,2184d
-2181a
+2185,2187d
+2184a
   "Disabled", "NTSC", "PAL", "Autox2", "NTSCx2", "PALx2",
 .
-1684a
+1687a
 #endif
 
 #ifdef __SWITCH__
     case RenderAPI::Deko3D:
       return GPURenderer::HardwareDeko3D;
 .
-1651a
+1654a
 #ifdef __SWITCH__
     case GPURenderer::HardwareDeko3D:
       return RenderAPI::Deko3D;
 #endif
 .
-1600a
+1603a
 #endif
 #ifdef __SWITCH__
   TRANSLATE_DISAMBIG_NOOP("Settings", "Deko3D", "GPURenderer"),
 .
-1584a
+1587a
 #ifdef __SWITCH__
   "Deko3D",
 #endif
 .
-640d
-639a
+641d
+640a
 #if defined(__ANDROID__) && !defined(__LIBRETRO__)
 .
 156d
@@ -3927,10 +4040,10 @@ std::string s_current_serial;     // serial of the running game (for live rule r
 // rcheevos addresses PSX RAM as 0-based offsets (not KSEG0), little-endian.
 uint32_t Peek(uint32_t address, uint32_t num_bytes, void*)
 {
-  if (!Bus::g_ram || (address + num_bytes) > Bus::g_ram_size)
+  if (!g_bus.ram || (address + num_bytes) > g_bus.ram_size)
     return 0;
   uint32_t value = 0;
-  std::memcpy(&value, Bus::g_ram + address, num_bytes);
+  std::memcpy(&value, g_bus.ram + address, num_bytes);
   return value;
 }
 
@@ -4723,7 +4836,7 @@ const char* const BIT_PREFIX = "MNOPQRST"; // rcheevos single-bit memref size pr
 
 void AllocateForCurrentRam()
 {
-  s_ram = Bus::g_ram_size;
+  s_ram = g_bus.ram_size;
   s_nd = s_ram / 4;
   s_pbytes = (s_nd + 7) / 8;
   s_heap_hi = 0x80000000u + s_ram;
@@ -4985,11 +5098,11 @@ bool IsNegMarking() { return s_out_window; }
 
 void Update()
 {
-  if (!s_enabled || !System::IsValid() || !Bus::g_ram)
+  if (!s_enabled || !System::IsValid() || !g_bus.ram)
     return;
   if (!s_initialized)
     LazyInit();
-  if (s_nd == 0 || Bus::g_ram_size != s_ram)
+  if (s_nd == 0 || g_bus.ram_size != s_ram)
     return;
 
   // Snapshot for undo at the start of each new mark (IN-SEQ or OUT-SEQ).
@@ -5004,9 +5117,9 @@ void Update()
 
   // Explicit three-class labeling: positive (IN-SEQ), negative (OUT-SEQ), or don't-care.
   if (s_in_window)
-    ApplyInWindow(Bus::g_ram);   // marker must hold throughout the sequence
+    ApplyInWindow(g_bus.ram);   // marker must hold throughout the sequence
   else if (s_out_window)
-    ApplyGameplay(Bus::g_ram);   // marker must be absent during confirmed gameplay
+    ApplyGameplay(g_bus.ram);   // marker must be absent during confirmed gameplay
   // unmarked frames (ramps/tails/uncertain) are ignored
 
   s_prev_in_window = s_in_window;
@@ -5298,11 +5411,11 @@ inline void StopGateSound() {}
 PATCHEND
 # Modify: src/core/spu.cpp
 ed -s 'src/core/spu.cpp' <<'PATCHEND'
-2894a
+2899a
 
 #endif
 .
-2591a
+2596a
 #ifdef __LIBRETRO__
   return;
 #else
@@ -5318,35 +5431,35 @@ wq
 PATCHEND
 # Modify: src/core/system.cpp
 ed -s 'src/core/system.cpp' <<'PATCHEND'
-6097,6114d
-6096a
+6274,6291d
+6273a
 
   if (gte_ar == DisplayAspectRatio::Auto())
     gte_ar = DisplayAspectRatio{16, 9};
   // else: explicit AR passed through → GTE correction for that ratio
 .
-6094,6095d
-6093a
+6271,6272d
+6270a
     GTE::SetAspectRatio(DisplayAspectRatio::Auto());
     return;
 .
-6090,6092d
-6089a
+6267,6269d
+6266a
 
   // No GTE correction without widescreen hack, for PAR 1:1, or for Stretch
   // (Stretch is delegated to the frontend's video settings in the libretro build).
   if (!g_settings.gpu_widescreen_hack || gte_ar == DisplayAspectRatio::PAR1_1() ||
       gte_ar == DisplayAspectRatio::Stretch())
 .
-5880,5882d
-5879a
+6057,6059d
+6056a
         ret = get_filename_card_path();
 .
-5864,5866d
-5863a
+6041,6043d
+6040a
         ret = get_filename_card_path();
 .
-5857a
+6034a
   // Per-game key missing (gamedb miss): use the game filename, not the shared card.
   const auto get_filename_card_path = [slot, &message_key]() -> std::string {
     const std::string_view file_title(Path::GetFileTitle(s_state.running_game_path));
@@ -5362,61 +5475,67 @@ ed -s 'src/core/system.cpp' <<'PATCHEND'
   };
 
 .
-5649a
+5822a
 #endif
 .
-5648a
+5821a
 #endif
 .
-5629a
+5802a
 #ifndef __LIBRETRO__
 .
-5625a
+5798a
 #endif
 .
-5608a
+5781a
 #ifndef __LIBRETRO__
 .
-5604a
+5777a
 #endif
 .
-5546a
+5725a
 #ifdef __LIBRETRO__
   return false;
 #else
 .
-5541a
+5721a
 #endif
 .
-5507a
+5689a
 #ifdef __LIBRETRO__
   return false;
 #else
 .
-5493a
+5675a
 #ifndef __LIBRETRO__
 .
-5451a
+5633a
 #endif
 .
-5374a
+5614a
 #ifndef __LIBRETRO__
 .
-5357a
+5613a
+#endif
+.
+5536a
+#ifndef __LIBRETRO__
+.
+5519a
 bool System::IsMemoryCardFastForwarding()
 {
   return (s_state.memory_card_fast_forward_frames > 0);
 }
 
 .
-4536a
+4698a
 
       // The runahead bridge's snapshot textures are sized to the VRAM render target; a resolution,
       // MSAA, or other framebuffer-affecting change invalidates them. Drop them so the libretro
       // bridge re-allocates at the new geometry on its next save (avoids a size-mismatch on load).
       FreeRunaheadBridge();
 .
-4236a
+4384a
 }
 
 std::string System::GetMediaSubImagePath(u32 index)
@@ -5427,7 +5546,7 @@ std::string System::GetMediaSubImagePath(u32 index)
 
   return cdi->GetSubImagePath(index);
 .
-4004a
+4152a
 void System::EjectDisc()
 {
   ClearMemorySaveStates(true, true);
@@ -5435,7 +5554,7 @@ void System::EjectDisc()
 }
 
 .
-3343a
+3491a
 bool System::LoadStateDataFromBuffer(std::span<const u8> data, u32 version, Error* error, bool update_display)
 {
   if (IsShutdown()) [[unlikely]]
@@ -5465,7 +5584,7 @@ bool System::LoadStateDataFromBuffer(std::span<const u8> data, u32 version, Erro
 }
 
 .
-2587a
+2722a
 }
 
 // Dedicated, random-access memory-state ring for the libretro single-instance runahead bridge.
@@ -5475,13 +5594,13 @@ std::vector<System::MemorySaveState> s_runahead_bridge_states;
 size_t s_runahead_bridge_state_size = 0;
 } // namespace
 
-bool System::AllocateRunaheadBridgeSlots(u32 slots)
+u32 System::AllocateRunaheadBridgeSlots(u32 slots)
 {
-  const size_t required_size =
-    GetMaxMemorySaveStateSize(g_settings.cpu_enable_8mb_ram, CPU::PGXP::ShouldSavePGXPState());
+  const size_t required_size = GetMaxMemorySaveStateSize(
+    g_settings.cpu_enable_8mb_ram, CPU::PGXP::ShouldSavePGXPState(), g_settings.gpu_texture_cache);
 
   if (s_runahead_bridge_states.size() == slots && s_runahead_bridge_state_size == required_size)
-    return true;
+    return slots;
 
   FreeRunaheadBridge();
 
@@ -5493,15 +5612,24 @@ bool System::AllocateRunaheadBridgeSlots(u32 slots)
   }
 
   Error error;
-  if (!GPUBackend::AllocateMemorySaveStates(s_runahead_bridge_states, &error))
+  const size_t allocated_slots =
+    GPUBackend::AllocateMemorySaveStates(s_runahead_bridge_states, &error, true);
+  if (allocated_slots == 0)
   {
     ERROR_LOG("Failed to allocate {} runahead bridge states: {}", slots, error.GetDescription());
     FreeRunaheadBridge();
-    return false;
+    return 0;
+  }
+
+  if (allocated_slots < slots)
+  {
+    WARNING_LOG("Clamping runahead bridge from {} to {} states after GPU allocation failed: {}", slots,
+                allocated_slots, error.GetDescription());
+    s_runahead_bridge_states.resize(allocated_slots);
   }
 
   s_runahead_bridge_state_size = required_size;
-  return true;
+  return static_cast<u32>(allocated_slots);
 }
 
 bool System::SaveRunaheadBridgeSlot(u32 slot)
@@ -5559,11 +5687,15 @@ void System::FreeRunaheadBridge()
   s_runahead_bridge_states.clear();
   s_runahead_bridge_state_size = 0;
 .
-2309a
+2639d
+2638a
+  if (GPUBackend::AllocateMemorySaveStates(s_state.memory_save_states, &error) != s_state.memory_save_states.size())
+.
+2434a
   RecordInternalFrameTime();
 
 .
-2307a
+2432a
 void System::RecordInternalFrameTime()
 {
   const GlobalTicks now = GetGlobalTickCounter();
@@ -5589,21 +5721,21 @@ void System::RecordInternalFrameTime()
 }
 
 .
-2159d
-2158a
+2292d
+2291a
     ((is_duplicate_frame || (s_state.throttler_enabled && !s_state.optimal_frame_pacing &&
                              current_time > s_state.next_frame_time &&
 .
-1900a
+2034a
   FreeRunaheadBridge();
 .
-1800a
+1934a
 #endif
 .
-1797a
+1931a
 #ifndef __LIBRETRO__
 .
-1472a
+1595a
 
 #ifdef __LIBRETRO__
   // Only the state change is needed — the full pause/resume machinery is harmful per-frame.
@@ -5611,18 +5743,27 @@ void System::RecordInternalFrameTime()
 #endif
 
 .
-1383a
+1485a
 #endif
 .
-1305a
+1482a
 #ifdef __LIBRETRO__
   return nullptr;
 #else
 .
-1023a
+1477a
+#endif
+.
+1409a
+#ifdef __LIBRETRO__
+  sif->ClearContentsAndDirty(true);
+  return false;
+#else
+.
+1025a
   FreeRunaheadBridge();
 .
-517a
+519a
 }
 
 float System::GetInternalFPS()
@@ -5659,7 +5800,7 @@ float System::GetInternalFPS()
   return static_cast<float>((static_cast<double>(intervals) * static_cast<double>(s_state.ticks_per_second)) /
                             static_cast<double>(span));
 .
-231a
+232a
 
   // Emulated timestamp of the last INTERNAL_FPS_SAMPLES display-buffer flips, newest at
   // (internal_frame_tick_head - 1). See GetInternalFPS().
@@ -5667,20 +5808,19 @@ float System::GetInternalFPS()
   u32 internal_frame_tick_head = 0;
   u32 internal_frame_tick_count = 0;
 .
-223a
+224a
 
 /// Number of display-buffer flips kept in the internal (PSX-side) frame rate window. 16 flips is
 /// ~0.27s of console time at 60Hz — steady enough to read, short enough to track rate changes.
 constexpr u32 INTERNAL_FPS_SAMPLES = 16;
 .
-222a
+223a
 static void RecordInternalFrameTime();
 
 .
-171a
+170a
 #ifdef __LIBRETRO__
-static bool StartMediaCapture(std::string path, bool capture_video, bool capture_audio, u32 video_width,
-                              u32 video_height)
+static bool StartMediaCapture(MediaCaptureMode mode, std::string path, u32 video_width, u32 video_height)
 {
   return false;
 }
@@ -5696,21 +5836,23 @@ wq
 PATCHEND
 # Modify: src/core/system.h
 ed -s 'src/core/system.h' <<'PATCHEND'
-468a
+480a
 /// Fast-savestate bridge for the libretro single-instance runahead path. Provides a dedicated,
 /// randomly-addressable ring of in-memory states (GPU texture VRAM snapshots, no readback) so the
 /// frontend's per-frame serialize/unserialize can avoid the full flat-buffer state. Slot indices
 /// are managed by the caller; the state never leaves this address space.
-bool AllocateRunaheadBridgeSlots(u32 slots);
+/// Allocates up to the requested number of bridge slots, retaining a GPU-backed prefix when VRAM
+/// cannot hold the full set. Returns the number of slots actually allocated.
+u32 AllocateRunaheadBridgeSlots(u32 slots);
 bool SaveRunaheadBridgeSlot(u32 slot);
 bool LoadRunaheadBridgeSlot(u32 slot);
 void FreeRunaheadBridge();
 
 .
-443a
+455a
 #endif
 .
-433a
+443a
 #ifdef __LIBRETRO__
 inline std::string GetNewCapturePath(const std::string&, const std::string_view, CaptureFileNameFormat,
                                      std::string_view) { return {}; }
@@ -5726,7 +5868,7 @@ inline MediaCapture* GetMediaCapture()
 }
 
 /// Media capture (video and/or audio). If no path is provided, one will be generated automatically.
-inline bool StartMediaCapture(std::string path = {})
+inline bool StartMediaCapture(MediaCaptureMode mode, std::string path = {})
 {
   return false;
 }
@@ -5736,22 +5878,22 @@ inline void StopMediaCapture()
 }
 #else
 .
-353a
+363a
 
 /// Returns the file path of the specified playlist entry.
 std::string GetMediaSubImagePath(u32 index);
 .
-352d
-351a
+362d
+361a
 /// Returns the title of the specified playlist entry.
 .
-341a
+351a
 void EjectDisc();
 .
-301a
+312a
 bool LoadStateDataFromBuffer(std::span<const u8> data, u32 version, Error* error, bool update_display);
 .
-232a
+243a
 /// Rate at which the running game is flipping its display buffer, i.e. the PSX-side "internal"
 /// frame rate. Measured against emulated console time, so it is unaffected by host speed,
 /// fast-forward, frame skipping or host stutter. Returns 0 while nothing is being flipped.
@@ -5767,11 +5909,11 @@ wq
 PATCHEND
 # Modify: src/core/timers.cpp
 ed -s 'src/core/timers.cpp' <<'PATCHEND'
-595a
+624a
 
 #endif
 .
-537a
+566a
 #ifdef __LIBRETRO__
   return;
 #else
@@ -5804,14 +5946,14 @@ wq
 PATCHEND
 # Modify: src/core/video_presenter.cpp
 ed -s 'src/core/video_presenter.cpp' <<'PATCHEND'
-1754s/^  //
-1793,1795s/^  //
-1797,1804s/^  //
-1806,1811d
-1796d
-1766,1792d
-1759d
-1758a
+1761s/^  //
+1800,1802s/^  //
+1804,1811s/^  //
+1813,1818d
+1803d
+1773,1799d
+1766d
+1765a
 }
 
 void VideoPresenter::ReloadPostProcessingSettings(bool display, bool internal, bool reload_shaders)
@@ -5819,34 +5961,34 @@ void VideoPresenter::ReloadPostProcessingSettings(bool display, bool internal, b
   if (!display)
     return;
 .
-1747,1753d
-1709,1744d
-1607a
+1754,1760d
+1716,1751d
+1614a
 #endif
 .
-1602,1604d
-1486a
+1609,1611d
+1484a
 #ifdef __LIBRETRO__
   return true;
 #else
 .
-1339,1340d
-1235d
-1234a
+1337,1338d
+1233d
+1232a
       GL_INS("Deinterlacing disabled/progressive, displaying field texture");
 .
-1233a
+1231a
     case DisplayDeinterlacingMode::Progressive:
 .
-1198a
+1196a
 #endif
 .
-1174a
+1171a
 #ifndef __LIBRETRO__
 .
-1034,1145d
-732,793d
-676,711d
+1033,1144d
+731,792d
+675,710d
 592d
 580d
 570d
@@ -5950,10 +6092,10 @@ wq
 PATCHEND
 # Modify: src/core/video_presenter.h
 ed -s 'src/core/video_presenter.h' <<'PATCHEND'
-102a
+103a
 #endif
 .
-100a
+101a
 #ifdef __LIBRETRO__
 inline void FrameDoneOnVideoThread(u32) {}
 #else
@@ -5980,14 +6122,14 @@ PATCHEND
 ed -s 'src/core/video_thread.cpp' <<'PATCHEND'
 186,189s/^/  /
 279,281s/^/  /
-1134,1135s/^/  /
-1137,1143s/^/  /
-1148s/^  //
-1523,1527d
-1306,1307d
-1239,1251d
-1145,1147d
-1143a
+1136,1137s/^/  /
+1139,1145s/^/  /
+1150s/^  //
+1525,1529d
+1308,1309d
+1241,1253d
+1147,1149d
+1145a
     }
     else
     {
@@ -5999,20 +6141,20 @@ ed -s 'src/core/video_thread.cpp' <<'PATCHEND'
       }
     }
 .
-1133a
+1135a
     if (g_gpu_device)
     {
 .
-1124,1131d
-1055d
-1054a
+1126,1133d
+1057d
+1056a
   if (g_gpu_device && g_gpu_device->HasMainSwapChain())
 .
-1035,1037d
-1013a
+1037,1039d
+1015a
   } // end non-libretro-sw path
 .
-929a
+931a
 #ifdef __LIBRETRO__
   // In libretro with software renderer, skip GPU device creation entirely.
   // Frames are pushed directly from VRAM via the libretro video callback.
@@ -6040,18 +6182,18 @@ ed -s 'src/core/video_thread.cpp' <<'PATCHEND'
 #endif
   {
 .
-841,844d
-795,804d
-767a
+843,846d
+797,806d
+769a
 #endif
 .
-757a
+759a
 #ifndef __LIBRETRO__
 .
-756a
+758a
 #endif
 .
-738a
+739a
 #ifndef __LIBRETRO__
 .
 621a
@@ -15160,6 +15302,7 @@ static GLuint s_display_program = 0;
 static GLuint s_display_vao = 0;
 static GLint s_display_uniform_src_rect = -1;
 static GLuint s_display_nearest_sampler = 0;
+static GLuint s_display_linear_sampler = 0;
 
 // Cached last valid display frame (re-blit when PSX toggles display_disabled).
 // Geometry tracking for RetroArch SET_GEOMETRY calls.
@@ -15424,7 +15567,7 @@ static bool PerformDeferredBoot()
   params.media_playlist_index = LibretroHost::s_disk_control.image_index;
 
   Error error;
-  if (!System::BootSystem(std::move(params), &error))
+  if (System::BootSystem(std::move(params), &error) != System::BootResult::Success)
   {
     LibretroLog(RETRO_LOG_ERROR, "[GooseStation] BootSystem() failed: %s\n", error.GetDescription().c_str());
     LibretroHost::s_deferred_boot_pending = false;
@@ -15453,7 +15596,7 @@ static bool PerformDeferredBoot()
   LibretroHost::s_analog_enabled_last = -1; // re-sync the Analog Enabled option to this game's boot state
   LibretroHost::s_sync_options_display_pending = true;
 
-  LibretroHost::s_save_state_buffer.resize(System::GetMaxSaveStateSize(g_settings.cpu_enable_8mb_ram));
+  LibretroHost::s_save_state_buffer.resize(System::GetMaxSaveStateSize(g_settings.cpu_enable_8mb_ram, g_settings.gpu_texture_cache));
 
   {
     struct retro_system_av_info avi;
@@ -15505,6 +15648,70 @@ static std::pair<u32, u32> GetFMVCrop(u32 width, u32 height)
     return {0, 0};
   const u32 total_bar = height - content_h;
   return {total_bar / 2, total_bar - total_bar / 2};
+}
+
+static u32 GetHWPresentationScaleLimit([[maybe_unused]] bool deko3d = false)
+{
+#ifdef __ANDROID__
+  return 8;
+#elif defined(__SWITCH__)
+  // The direct Deko3D path does not use an intermediate presentation target,
+  // but retain its existing AV geometry limit. Mesa's GL path is limited to 4x.
+  return deko3d ? 8 : 4;
+#else
+  return 16;
+#endif
+}
+
+// Limit the frontend-facing image independently of the internal render scale.
+// The input is the texture which VideoPresenter actually produced, so Box
+// downsampling is naturally respected and never followed by another reduction
+// when its result already fits. Returns true only when a reduction is needed.
+static bool LimitHWPresentationSize(u32 source_width, u32 source_height, u32* frame_width, u32* frame_height)
+{
+  const GSVector4i& active_rect = VideoPresenter::GetVideoActiveRect();
+  const u32 native_width = (active_rect.width() > 0) ? static_cast<u32>(active_rect.width()) :
+                                                       std::max(LibretroHost::s_last_geometry_width, 1u);
+  const u32 native_height = (active_rect.height() > 0) ? static_cast<u32>(active_rect.height()) :
+                                                         std::max(LibretroHost::s_last_geometry_height, 1u);
+  const u32 scale_limit = GetHWPresentationScaleLimit();
+  const u32 max_width = native_width * scale_limit;
+  const u32 max_height = native_height * scale_limit;
+
+  *frame_width = source_width;
+  *frame_height = source_height;
+  const bool downsampled = (source_width > max_width || source_height > max_height);
+  if (downsampled && *frame_width > max_width)
+  {
+    *frame_height = static_cast<u32>(std::max<u64>(
+      1, (static_cast<u64>(*frame_height) * max_width) / *frame_width));
+    *frame_width = max_width;
+  }
+  if (downsampled && *frame_height > max_height)
+  {
+    *frame_width = static_cast<u32>(std::max<u64>(
+      1, (static_cast<u64>(*frame_width) * max_height) / *frame_height));
+    *frame_height = max_height;
+  }
+
+  static u32 last_source_width = 0;
+  static u32 last_source_height = 0;
+  static u32 last_frame_width = 0;
+  static u32 last_frame_height = 0;
+  if (source_width != last_source_width || source_height != last_source_height ||
+      *frame_width != last_frame_width || *frame_height != last_frame_height)
+  {
+    LibretroLog(RETRO_LOG_INFO,
+                "[GooseStation] HW presentation: presenter %ux%u -> frontend %ux%u (%s %ux limit)\n",
+                source_width, source_height, *frame_width, *frame_height,
+                downsampled ? "capped at" : "within", scale_limit);
+    last_source_width = source_width;
+    last_source_height = source_height;
+    last_frame_width = *frame_width;
+    last_frame_height = *frame_height;
+  }
+
+  return downsampled;
 }
 
 // =============================================================================
@@ -15727,44 +15934,38 @@ SmallString Host::TranslatePluralToSmallString(const char* context, const char* 
   return ret;
 }
 
-std::string Host::FormatNumber(NumberFormatType type, s64 value)
+TinyString Host::TranslatePluralToTinyString(const char* context, const char* msg, const char* disambiguation,
+                                             int count)
 {
-  if (type >= NumberFormatType::ShortDate && type <= NumberFormatType::LongDateTime)
-  {
-    const char* format;
-    switch (type)
-    {
-      case NumberFormatType::ShortDate:
-        format = "%x";
-        break;
-      case NumberFormatType::LongDate:
-        format = "%A %B %e %Y";
-        break;
-      case NumberFormatType::ShortTime:
-      case NumberFormatType::LongTime:
-        format = "%X";
-        break;
-      case NumberFormatType::ShortDateTime:
-        format = "%X %x";
-        break;
-      case NumberFormatType::LongDateTime:
-        format = "%c";
-        break;
-        DefaultCaseIsUnreachable();
-    }
-    std::string ret(128, '\0');
-    if (const std::optional<std::tm> ltime = Common::LocalTime(static_cast<std::time_t>(value)))
-      ret.resize(std::strftime(ret.data(), ret.size(), format, &ltime.value()));
-    else
-      ret = "Invalid";
-    return ret;
-  }
-  return fmt::format("{}", value);
+  TinyString ret(msg);
+  ret.replace("%n", TinyString::from_format("{}", count));
+  return ret;
 }
 
-std::string Host::FormatNumber(NumberFormatType type, double value)
+static TinyString FormatDateOrTime(const char* format, std::time_t timestamp)
 {
-  return fmt::format("{}", value);
+  TinyString ret;
+  if (const std::optional<std::tm> ltime = Common::LocalTime(timestamp))
+    ret.resize(static_cast<u32>(std::strftime(ret.data(), ret.buffer_size(), format, &ltime.value())));
+  else
+    ret = "Invalid";
+
+  return ret;
+}
+
+TinyString Host::FormatDate(std::time_t timestamp, bool long_format)
+{
+  return FormatDateOrTime(long_format ? "%A %B %e %Y" : "%x", timestamp);
+}
+
+TinyString Host::FormatTime(std::time_t timestamp, bool long_format)
+{
+  return FormatDateOrTime("%X", timestamp);
+}
+
+TinyString Host::FormatDateTime(std::time_t timestamp, bool long_format)
+{
+  return FormatDateOrTime(long_format ? "%c" : "%X %x", timestamp);
 }
 
 // =============================================================================
@@ -17906,22 +18107,53 @@ void LibretroHost::PushAudioSamples(bool forward)
 // re-simulate-every-frame run-ahead. Falls back to a plain frame on any allocation/history issue.
 void LibretroHost::ExecuteWithInternalRunahead()
 {
-  const u32 frames = s_internal_runahead_frames;
+  u32 frames = s_internal_runahead_frames;
   if (frames == 0)
   {
     System::Execute();
     return;
   }
 
-  // Ring holds frames+1 states (including the current one) so the oldest is a full `frames` back —
-  // re-simulating from it applies the input `frames` frames early. The snapshots must carry PGXP
+  // Save states at the start of each frame, so N snapshots retain exactly N frames of history.
+  // When input changes, loading the oldest state and running history+1 frames applies that input N
+  // frames early while still reaching the current display frame. The snapshots must carry PGXP
   // precision; size and allocate the ring before saving.
-  const u32 cap = frames + 1;
+  u32 cap = frames;
   CPU::PGXP::SetForceSavePGXPState(true);
-  if (!System::AllocateRunaheadBridgeSlots(cap))
+  const u32 allocated_cap = System::AllocateRunaheadBridgeSlots(cap);
+  if (allocated_cap == 0)
   {
+    // Do not fall back to synchronous full-state readbacks when even one GPU snapshot cannot fit.
+    System::FreeRunaheadBridge();
+    s_internal_runahead_frames = 0;
+    s_ir_ring_count = 0;
+    s_ir_ring_head = 0;
+    s_ir_have_digest = false;
+    retro_variable var = {"goosestation_internal_runahead", "Disabled"};
+    s_environment_callback(RETRO_ENVIRONMENT_SET_VARIABLE, &var);
+    Trainer::ShowMessage("Internal Run-Ahead disabled: insufficient GPU memory for one frame");
     System::Execute();
     return;
+  }
+
+  if (allocated_cap < cap)
+  {
+    frames = allocated_cap;
+    cap = allocated_cap;
+    s_internal_runahead_frames = frames;
+    s_ir_ring_count = 0;
+    s_ir_ring_head = 0;
+    s_ir_have_digest = false;
+
+    char value[16];
+    std::snprintf(value, sizeof(value), "%u", frames);
+    retro_variable var = {"goosestation_internal_runahead", value};
+    s_environment_callback(RETRO_ENVIRONMENT_SET_VARIABLE, &var);
+
+    char message[96];
+    std::snprintf(message, sizeof(message), "Internal Run-Ahead clamped to %u frame%s by available GPU memory",
+                  frames, frames == 1 ? "" : "s");
+    Trainer::ShowMessage(message);
   }
 
   const auto step_one_frame = []() {
@@ -17978,7 +18210,7 @@ void LibretroHost::ExecuteWithInternalRunahead()
   {
     // Rewind to the oldest held state and re-simulate forward with the new input applied throughout,
     // so its on-screen effect lands ~frames earlier. Muted and unpresented until caught up.
-    const u32 replay_count = s_ir_ring_count;
+    const u32 replay_count = s_ir_ring_count + 1;
     const u32 oldest = (s_ir_ring_head + cap - s_ir_ring_count) % cap;
     if (System::LoadRunaheadBridgeSlot(oldest))
     {
@@ -17990,10 +18222,12 @@ void LibretroHost::ExecuteWithInternalRunahead()
       SPU::SetAudioOutputMuted(true);
       for (u32 i = 0; i < replay_count; i++)
       {
+        // Rebuild the pre-frame history while replaying. Saving before the step is what lets one
+        // runahead frame use one snapshot instead of requiring a current-state + history pair.
+        save_to_ring();
         if (i + 1 == replay_count)
           SPU::SetAudioOutputMuted(false);
         step_one_frame();
-        save_to_ring();
       }
       SPU::SetAudioOutputMuted(false);
       return;
@@ -18003,8 +18237,8 @@ void LibretroHost::ExecuteWithInternalRunahead()
     s_ir_ring_count = 0;
   }
 
-  step_one_frame();
   save_to_ring();
+  step_one_frame();
 }
 
 // Bidirectional sync between the "Analog Enabled" core option and the live DualShock analog state, so
@@ -18195,6 +18429,12 @@ o_col0 = vec4(texture(samp0, v_tex0).rgb, 1.0);
   glSamplerParameteri(s_display_nearest_sampler, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
   glSamplerParameteri(s_display_nearest_sampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glSamplerParameteri(s_display_nearest_sampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+  glGenSamplers(1, &s_display_linear_sampler);
+  glSamplerParameteri(s_display_linear_sampler, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glSamplerParameteri(s_display_linear_sampler, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glSamplerParameteri(s_display_linear_sampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glSamplerParameteri(s_display_linear_sampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
 
 void LibretroHost::DestroyDisplayGLResources()
@@ -18213,6 +18453,11 @@ void LibretroHost::DestroyDisplayGLResources()
   {
     glDeleteSamplers(1, &s_display_nearest_sampler);
     s_display_nearest_sampler = 0;
+  }
+  if (s_display_linear_sampler)
+  {
+    glDeleteSamplers(1, &s_display_linear_sampler);
+    s_display_linear_sampler = 0;
   }
 }
 
@@ -18756,11 +19001,14 @@ void LibretroHost::PushVulkanHWVideoFrame()
     display_texture = nullptr;
   }
 
-  // Size the Vulkan presentation image to match the upscaled render, not the
-  // native PSX resolution — otherwise the blit downscales back to 1x and the
-  // resolution scale setting has no visible effect.
-  const u32 frame_width = (display_width > 0) ? display_width : std::max(1u, s_last_geometry_width);
-  const u32 frame_height = (display_height > 0) ? display_height : std::max(1u, s_last_geometry_height);
+  // Keep the internal render at the requested scale, but do not allocate and
+  // fill a frontend-facing image beyond the platform presentation limit.
+  // This operates on VideoPresenter's actual output, so an existing Box
+  // downsample (for example 32x -> 2x) passes through without a second resize.
+  u32 frame_width;
+  u32 frame_height;
+  const bool presentation_downsampled =
+    LimitHWPresentationSize(display_width, display_height, &frame_width, &frame_height);
 
   EnsureVulkanPresentationImage(frame_width, frame_height);
   if (s_vulkan_presentation_image == VK_NULL_HANDLE)
@@ -18813,7 +19061,7 @@ void LibretroHost::PushVulkanHWVideoFrame()
 
     vkCmdBlitImage(cmd, vk_tex->GetImage(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                    s_vulkan_presentation_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                   1, &blit, VK_FILTER_NEAREST);
+                   1, &blit, presentation_downsampled ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
 
     vk_tex->TransitionToLayout(cmd, VulkanTexture::Layout::ShaderReadOnly);
   }
@@ -18889,27 +19137,14 @@ void LibretroHost::PushHWVideoFrame()
     display_texture = nullptr;
   }
 
-  // Render the display content only (no bordered frame). Aspect correction
-  // is applied via SET_GEOMETRY aspect_ratio.
-  u32 frame_width = display_width;
-  u32 frame_height = display_height;
-
-#ifdef __ANDROID__
-  // RA's HW-render FBO on Android is capped at 8192x8192 (POT of MAX_SCALE*1024,
-  // clamped by Mali's 16383 texture limit). 640-wide PSX modes at 15x internal
-  // produce a 9600-wide output that would get right-edge-clipped by the FBO.
-  // Proportionally shrink the blit viewport so the full image fits, RA scales
-  // to screen from there.
-  static constexpr u32 FBO_LIMIT = 8192;
-  if (frame_width > FBO_LIMIT || frame_height > FBO_LIMIT)
-  {
-    const double sx = static_cast<double>(FBO_LIMIT) / frame_width;
-    const double sy = static_cast<double>(FBO_LIMIT) / frame_height;
-    const double s = std::min(sx, sy);
-    frame_width = static_cast<u32>(std::max(1.0, frame_width * s));
-    frame_height = static_cast<u32>(std::max(1.0, frame_height * s));
-  }
-#endif
+  // Render the display content only (no bordered frame). Keep the internal
+  // texture at full resolution, but bound the frontend presentation to 16x
+  // (8x on Android). Box-downsampled textures already below that limit are
+  // copied unchanged. Aspect correction is applied via SET_GEOMETRY.
+  u32 frame_width;
+  u32 frame_height;
+  const bool presentation_downsampled =
+    LimitHWPresentationSize(display_width, display_height, &frame_width, &frame_height);
 
   g_gpu_device->FlushCommands();
 
@@ -18941,7 +19176,7 @@ void LibretroHost::PushHWVideoFrame()
 
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, src_texture);
-    glBindSampler(0, s_display_nearest_sampler);
+    glBindSampler(0, presentation_downsampled ? s_display_linear_sampler : s_display_nearest_sampler);
 
     glUseProgram(s_display_program);
     glUniform4f(s_display_uniform_src_rect,
@@ -21397,23 +21632,54 @@ RETRO_API void retro_get_system_av_info(struct retro_system_av_info* info)
       (LibretroHost::s_console_region == ConsoleRegion::PAL) ? PAL_ACTIVE_LINES : NTSC_ACTIVE_LINES;
   }
 
-  if (LibretroHost::s_hw_render_enabled)
+  // The frontend can query av_info before the deferred HW boot has loaded the
+  // core options into g_settings. In that window g_settings still contains its
+  // 1x default, and advertising that value makes RetroArch allocate a HW FBO
+  // which is too small for the first upscaled frame. A live resolution change
+  // hides the problem because OnSettingsReloaded() sends SET_SYSTEM_AV_INFO and
+  // forces the frontend to recreate the FBO. Read the options directly until a
+  // system exists so startup and the live-change path advertise the same size.
+  const char* renderer_value = nullptr;
+  const bool configured_hw_renderer =
+    !System::IsValid() && GetVariable("goosestation_renderer", &renderer_value) &&
+    std::strcmp(renderer_value, "Software") != 0;
+  if (LibretroHost::s_hw_render_enabled || configured_hw_renderer)
   {
-#ifdef __ANDROID__
-    static constexpr unsigned PLATFORM_MAX_SCALE = 8;
-#elif defined(__SWITCH__)
-    const unsigned PLATFORM_MAX_SCALE = LibretroHost::s_deko3d_hw_path_enabled ? 8u : 4u;
+#ifdef __SWITCH__
+    const bool configured_deko3d =
+      renderer_value && std::strcmp(renderer_value, "Deko3D") == 0;
+    const bool deko3d = LibretroHost::s_deko3d_hw_path_enabled || configured_deko3d;
 #else
-    static constexpr unsigned PLATFORM_MAX_SCALE = 16;
+    static constexpr bool deko3d = false;
 #endif
-    unsigned scale = std::min(std::max(static_cast<unsigned>(g_settings.gpu_resolution_scale), 1u), PLATFORM_MAX_SCALE);
-    if (g_settings.gpu_downsample_mode != GPUDownsampleMode::Disabled)
+    const unsigned presentation_scale_limit = GetHWPresentationScaleLimit(deko3d);
+
+    unsigned scale = g_settings.gpu_resolution_scale;
+    GPUDownsampleMode downsample_mode = g_settings.gpu_downsample_mode;
+    unsigned downsample_scale = g_settings.gpu_downsample_scale;
+    if (!System::IsValid())
     {
-      unsigned ds = std::min(scale, static_cast<unsigned>(g_settings.gpu_downsample_scale));
+      const char* value = nullptr;
+      if (GetVariable("goosestation_resolution_scale", &value))
+        scale = static_cast<unsigned>(std::strtoul(value, nullptr, 10));
+      if (GetVariable("goosestation_gpu_downsample_mode", &value))
+        downsample_mode = Settings::ParseDownsampleModeName(value).value_or(GPUDownsampleMode::Disabled);
+      if (GetVariable("goosestation_gpu_downsample_scale", &value))
+        downsample_scale = static_cast<unsigned>(std::strtoul(value, nullptr, 10));
+    }
+
+    scale = std::max(scale, 1u);
+    // Box mode really changes VideoPresenter's texture dimensions. Adaptive
+    // builds and composites mip levels but retains the original dimensions,
+    // so only Box affects the effective presentation scale here.
+    if (downsample_mode == GPUDownsampleMode::Box)
+    {
+      unsigned ds = std::min(scale, downsample_scale);
       while (ds > 1 && (scale % ds) != 0)
         ds--;
       scale = ds;
     }
+    scale = std::min(scale, presentation_scale_limit);
     info->geometry.max_width = VRAM_WIDTH * scale;
     info->geometry.max_height = VRAM_HEIGHT * scale;
   }
@@ -21765,7 +22031,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info* game)
   params.media_playlist_index = LibretroHost::s_disk_control.image_index;
 
   Error error;
-  if (!System::BootSystem(std::move(params), &error))
+  if (System::BootSystem(std::move(params), &error) != System::BootResult::Success)
   {
     LibretroLog(RETRO_LOG_ERROR, "[GooseStation] BootSystem() failed: %s\n", error.GetDescription().c_str());
     return false;
@@ -21809,7 +22075,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info* game)
   LibretroHost::s_analog_enabled_last = -1; // re-sync the Analog Enabled option to this game's boot state
   LibretroHost::s_sync_options_display_pending = true;
 
-  LibretroHost::s_save_state_buffer.resize(System::GetMaxSaveStateSize(g_settings.cpu_enable_8mb_ram));
+  LibretroHost::s_save_state_buffer.resize(System::GetMaxSaveStateSize(g_settings.cpu_enable_8mb_ram, g_settings.gpu_texture_cache));
 
   LibretroHost::SetInputDescriptors();
 
@@ -21883,7 +22149,10 @@ RETRO_API unsigned retro_get_region(void)
 // (VRAM kept on the GPU, no readback) in a small ring and hand the frontend a tiny token. Disk,
 // netplay, and second-instance saves keep using the full portable state.
 namespace {
-constexpr u32 RUNAHEAD_BRIDGE_SLOTS = 4;
+// RetroArch's same-instance runahead owns one serialization buffer: it saves the base state once,
+// runs all speculative frames, then loads that same state. The configured frame count does not
+// increase the number of simultaneously live tokens, so one GPU snapshot is sufficient.
+constexpr u32 RUNAHEAD_BRIDGE_SLOTS = 1;
 constexpr u32 RUNAHEAD_BRIDGE_MAGIC = 0x52487347u; // "GsHR"
 struct RunaheadBridgeToken
 {
@@ -21906,7 +22175,7 @@ retro_savestate_context QuerySavestateContext()
 
 RETRO_API size_t retro_serialize_size(void)
 {
-  return System::GetMaxSaveStateSize(g_settings.cpu_enable_8mb_ram);
+  return System::GetMaxSaveStateSize(g_settings.cpu_enable_8mb_ram, g_settings.gpu_texture_cache);
 }
 
 RETRO_API bool retro_serialize(void* data, size_t size)
@@ -22005,7 +22274,7 @@ RETRO_API void* retro_get_memory_data(unsigned id)
   switch (id)
   {
     case RETRO_MEMORY_SYSTEM_RAM:
-      return Bus::g_unprotected_ram;
+      return g_bus.unprotected_ram;
     default:
       return nullptr;
   }
@@ -22016,7 +22285,7 @@ RETRO_API size_t retro_get_memory_size(unsigned id)
   switch (id)
   {
     case RETRO_MEMORY_SYSTEM_RAM:
-      return Bus::g_ram_size;
+      return g_bus.ram_size;
     default:
       return 0;
   }
@@ -22061,7 +22330,7 @@ cat > 'src/goosestation-libretro/version.h' <<'PATCHEND'
 PATCHEND
 # Modify: src/util/CMakeLists.txt
 ed -s 'src/util/CMakeLists.txt' <<'PATCHEND'
-282a
+300a
 
 include("${CMAKE_SOURCE_DIR}/CMakeModules/GooseUtilOverrides.cmake")
 .
@@ -25515,6 +25784,295 @@ private:
   u64 m_copy_fence_counter;
 };
 PATCHEND
+# Modify: src/util/dyn_libpng.h
+ed -s 'src/util/dyn_libpng.h' <<'PATCHEND'
+44,52d
+43a
+  DYN_LIBPNG_APNG_FUNCTIONS(X)
+.
+8a
+
+// The APNG entry points come from the libpng-apng patch, which most distributions do not apply
+// to their libpng package. Their only consumer, animated_image.cpp, is excluded from the
+// libretro core, and keeping them in the mandatory symbol table there would both fail to compile
+// against an unpatched png.h and make DynLibPNG::Open() fail outright — costing the core all PNG
+// support — on any host whose libpng lacks the exports.
+#ifndef __LIBRETRO__
+#define DYN_LIBPNG_APNG_FUNCTIONS(X)                                                                                   \
+  X(png_set_acTL)                   /* ordinal 261 */                                                                  \
+  X(png_get_num_frames)             /* ordinal 262 */                                                                  \
+  X(png_get_next_frame_width)       /* ordinal 266 */                                                                  \
+  X(png_get_next_frame_height)      /* ordinal 267 */                                                                  \
+  X(png_get_next_frame_delay_num)   /* ordinal 270 */                                                                  \
+  X(png_get_next_frame_delay_den)   /* ordinal 271 */                                                                  \
+  X(png_read_frame_head)            /* ordinal 276 */                                                                  \
+  X(png_write_frame_head)           /* ordinal 278 */                                                                  \
+  X(png_write_frame_tail)           /* ordinal 279 */
+#else
+#define DYN_LIBPNG_APNG_FUNCTIONS(X)
+#endif
+.
+wq
+PATCHEND
+# Modify: src/util/dyn_libs.cpp
+ed -s 'src/util/dyn_libs.cpp' <<'PATCHEND'
+329,335s/^  //
+337s/^                      /                    /
+338s/^                    /  /
+363a
+#endif
+.
+358a
+#if defined(__LIBRETRO__) && (defined(__ANDROID__) || defined(__APPLE__) || defined(_WIN32) || defined(GOOSE_LIBRETRO_STATIC_DEPS))
+  // Android/Apple/Windows libretro builds link spirv-cross statically — assign function pointers directly.
+  static bool s_spirv_cross_initialized = false;
+  if (s_spirv_cross_initialized)
+    return true;
+
+#define ASSIGN_FUNC(F) g_dyn_spirv_cross.F = &::F;
+  DYN_SPIRV_CROSS_FUNCTIONS(ASSIGN_FUNC)
+  DYN_SPIRV_CROSS_HLSL_FUNCTIONS(ASSIGN_FUNC)
+  DYN_SPIRV_CROSS_MSL_FUNCTIONS(ASSIGN_FUNC)
+#undef ASSIGN_FUNC
+
+  s_spirv_cross_initialized = true;
+  return true;
+#else
+.
+338a
+
+  return true;
+#endif
+.
+337a
+                  }))
+  {
+    return false;
+  }
+
+  // Optional symbols are resolved separately, because the loader above only has the library
+  // handle while inside its once_flag. Not fatal when missing: system shaderc lacks them.
+  std::call_once(s_locals.shaderc_optional_init_flag, []() {
+    s_locals.shaderc_library.ResolveSymbols(s_shaderc_optional_symbols);
+    if (!g_dyn_shaderc.shaderc_compilation_status_to_string)
+      g_dyn_shaderc.shaderc_compilation_status_to_string = &shaderc_compilation_status_to_string_fallback;
+.
+327,328d
+326a
+  // Runtime packages ship the versioned SONAME, not the bare linker name. Arch/Gentoo expose
+  // libshaderc_shared.so; Fedora et al. ship libshaderc_shared.so.1; Debian renames it to libshaderc.so.1.
+  static constexpr DynLibCandidate candidates[] = {{"shaderc_shared", -1}, {"shaderc_shared", 1}, {"shaderc", 1}};
+
+  if (!LoadDynLib(candidates, s_locals.shaderc_library, s_locals.shaderc_init_flag, s_shaderc_symbols, error,
+                  [](Error* const error) {
+.
+323a
+#if defined(__LIBRETRO__) && (defined(__ANDROID__) || defined(__APPLE__) || defined(_WIN32) || defined(GOOSE_LIBRETRO_STATIC_DEPS))
+  // Android/Apple/Windows libretro builds link shaderc statically — assign function pointers directly.
+  if (compiler)
+    return true;
+
+#define ASSIGN_FUNC(F) g_dyn_shaderc.F = &::F;
+  DYN_SHADERC_FUNCTIONS(ASSIGN_FUNC)
+#undef ASSIGN_FUNC
+
+  // Standard shaderc lacks DuckStation's custom extensions; use a fallback / disable.
+  g_dyn_shaderc.shaderc_compilation_status_to_string = shaderc_compilation_status_to_string_fallback;
+  g_dyn_shaderc.shaderc_optimize_spv = nullptr;
+
+  compiler = g_dyn_shaderc.shaderc_compiler_initialize();
+  if (!compiler)
+  {
+    Error::SetStringView(error, "shaderc_compiler_initialize() failed");
+    return false;
+  }
+
+  return true;
+#else
+.
+321a
+// DuckStation's custom shaderc extensions are absent from system shaderc; load if present.
+static const DynamicLibrary::OptionalSymbolTable s_shaderc_optional_symbols[] = {
+#define RESOLVE_SYMBOL(F) {#F, (void**)&g_dyn_shaderc.F, false},
+  DYN_SHADERC_OPTIONAL_FUNCTIONS(RESOLVE_SYMBOL)
+#undef RESOLVE_SYMBOL
+};
+
+// Fallback for DuckStation's custom shaderc_compilation_status_to_string, which is
+// absent from standard/system shaderc builds used by the libretro core.
+static const char* shaderc_compilation_status_to_string_fallback(shaderc_compilation_status status)
+{
+  switch (status)
+  {
+    case shaderc_compilation_status_success: return "success";
+    case shaderc_compilation_status_invalid_stage: return "invalid stage";
+    case shaderc_compilation_status_compilation_error: return "compilation error";
+    case shaderc_compilation_status_internal_error: return "internal error";
+    case shaderc_compilation_status_null_result_object: return "null result object";
+    case shaderc_compilation_status_invalid_assembly: return "invalid assembly";
+    case shaderc_compilation_status_validation_error: return "validation error";
+    case shaderc_compilation_status_transformation_error: return "transformation error";
+    case shaderc_compilation_status_configuration_error: return "configuration error";
+    default: return "unknown error";
+  }
+}
+
+.
+314a
+#endif // __LIBRETRO__
+.
+218a
+#ifndef __LIBRETRO__
+.
+164a
+#endif // __LIBRETRO__
+.
+135a
+static bool LoadDynLib(const char* libname, int major_version, DynamicLibrary& dynlib, std::once_flag& once_flag,
+                       std::span<const DynamicLibrary::SymbolTable> symbols, Error* const error,
+                       bool (*extra_loader)(Error* const) = nullptr)
+{
+  const DynLibCandidate candidate = {libname, major_version};
+  return LoadDynLib(std::span<const DynLibCandidate>(&candidate, 1), dynlib, once_flag, symbols, error, extra_loader);
+}
+
+#ifndef __LIBRETRO__
+.
+119,120d
+118a
+      if (lib.Open(DynamicLibrary::GetVersionedFilename(candidate.libname, candidate.major_version).c_str(), &lerror))
+      {
+        opened = true;
+        break;
+      }
+    }
+
+    if (!opened || !lib.ResolveSymbols(symbols.data(), symbols.size(), &lerror))
+    {
+      ERROR_LOG("Failed to load {}: {}", candidates.front().libname, lerror.GetDescription());
+      Error::SetStringFmt(error, "Failed to load {}: {}", candidates.front().libname, lerror.GetDescription());
+.
+116,117d
+115a
+    bool opened = false;
+    for (const DynLibCandidate& candidate : candidates)
+.
+113d
+112a
+  const char* libname;
+  int major_version;
+};
+
+static bool LoadDynLib(std::span<const DynLibCandidate> candidates, DynamicLibrary& dynlib,
+                       std::once_flag& once_flag, std::span<const DynamicLibrary::SymbolTable> symbols,
+                       Error* const error, bool (*extra_loader)(Error* const) = nullptr)
+{
+  std::call_once(once_flag, [&candidates, &dynlib, &symbols, extra_loader, error]() {
+.
+109,111d
+108a
+// A library may be packaged under more than one name; candidates are tried in order.
+struct DynLibCandidate
+.
+106a
+#endif
+.
+103a
+#ifndef __LIBRETRO__
+.
+95a
+#endif
+.
+92a
+#ifndef __LIBRETRO__
+.
+89a
+#endif
+.
+87a
+#ifndef __LIBRETRO__
+.
+81a
+  std::once_flag shaderc_optional_init_flag;
+.
+79a
+#endif
+.
+72a
+#ifndef __LIBRETRO__
+.
+66a
+#endif
+.
+62a
+#ifndef __LIBRETRO__
+.
+54a
+#endif
+.
+51a
+#ifndef __LIBRETRO__
+.
+49a
+#endif
+.
+47a
+#ifndef __LIBRETRO__
+.
+45a
+#endif
+.
+42a
+#ifndef __LIBRETRO__
+.
+40a
+#endif
+.
+38a
+#ifndef __LIBRETRO__
+.
+35a
+#endif
+.
+34a
+#ifndef __LIBRETRO__
+.
+32a
+#endif
+.
+30a
+#ifndef __LIBRETRO__
+.
+27a
+#endif
+.
+25a
+#ifndef __LIBRETRO__
+.
+13a
+#endif
+.
+12a
+#ifndef __LIBRETRO__
+.
+10a
+#endif
+.
+7a
+#ifndef __LIBRETRO__
+.
+4a
+#endif
+.
+3a
+// The libretro core excludes every user of freetype, plutosvg, libzip, SDL and sqlite
+// (imgui_manager, sdl_input_source, sdl_audio_stream, zip_helpers, sqlite_helpers,
+// achievements), so those loaders are dead code there and their development headers are not
+// present in the core's build containers. Image and shader compilation are still used.
+#ifndef __LIBRETRO__
+.
+wq
+PATCHEND
 # Modify: src/util/dyn_shaderc.h
 ed -s 'src/util/dyn_shaderc.h' <<'PATCHEND'
 30a
@@ -25540,19 +26098,19 @@ wq
 PATCHEND
 # Modify: src/util/gpu_device.cpp
 ed -s 'src/util/gpu_device.cpp' <<'PATCHEND'
-1675d
-1674a
+1594d
+1593a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-1556a
+1475a
 #endif
 .
-1554a
+1473a
 #ifndef __LIBRETRO__
   // System/standard shaderc's set_generate_debug_info takes only `options`; the extra
   // arguments exist solely in DuckStation's patched shaderc.
 .
-1497a
+1416a
 
   // System shaderc doesn't provide DuckStation's custom optimizer.
   if (!g_dyn_shaderc.shaderc_optimize_spv)
@@ -25561,138 +26119,42 @@ ed -s 'src/util/gpu_device.cpp' <<'PATCHEND'
     return ret;
   }
 .
-1467a
-#endif
-.
-1442d
-1441a
-    const std::string libpath = DynamicLibrary::GetVersionedFilename("spirv-cross-c-shared", SPVC_C_API_VERSION_MAJOR);
-.
-1440d
-1439a
-    const std::string libpath = DynamicLibrary::GetVersionedFilename("spirv-cross-c-shared");
-.
-1431a
-#if defined(__LIBRETRO__) && (defined(__ANDROID__) || defined(__APPLE__) || defined(_WIN32) || defined(GOOSE_LIBRETRO_STATIC_DEPS))
-  // Android/Apple/Windows libretro builds link spirv-cross statically — assign function pointers directly.
-  static bool s_spirv_cross_initialized = false;
-  if (s_spirv_cross_initialized)
-    return true;
-
-#define ASSIGN_FUNC(F) g_dyn_spirv_cross.F = &::F;
-  SPIRV_CROSS_FUNCTIONS(ASSIGN_FUNC)
-  SPIRV_CROSS_HLSL_FUNCTIONS(ASSIGN_FUNC)
-  SPIRV_CROSS_MSL_FUNCTIONS(ASSIGN_FUNC)
-#undef ASSIGN_FUNC
-
-  s_spirv_cross_initialized = true;
-  return true;
-#else
-.
-1427a
-#endif
-.
-1414a
-    // DuckStation's custom shaderc extensions are absent from system shaderc; load if present.
-    static const DynamicLibrary::OptionalSymbolTable shaderc_optional_symbols[] = {
-#define SHADERC_OPT_SYMBOL(F) {#F, (void**)&g_dyn_shaderc.F, false},
-      DYN_SHADERC_OPTIONAL_FUNCTIONS(SHADERC_OPT_SYMBOL)
-#undef SHADERC_OPT_SYMBOL
-    };
-    lib.ResolveSymbols(shaderc_optional_symbols, std::size(shaderc_optional_symbols));
-    if (!g_dyn_shaderc.shaderc_compilation_status_to_string)
-      g_dyn_shaderc.shaderc_compilation_status_to_string = shaderc_compilation_status_to_string_fallback;
-
-.
-1399d
-1398a
-    // Load the system shaderc, not a bundled copy. Runtime packages ship the versioned
-    // SONAME, not the bare linker name. Arch/Gentoo expose libshaderc_shared.so; Fedora et al.
-    // ship libshaderc_shared.so.1; Debian renames it to libshaderc.so.1.
-    if (!lib.Open(DynamicLibrary::GetVersionedFilename("shaderc_shared").c_str(), &lerror) &&
-        !lib.Open(DynamicLibrary::GetVersionedFilename("shaderc_shared", 1).c_str(), &lerror) &&
-        !lib.Open(DynamicLibrary::GetVersionedFilename("shaderc", 1).c_str(), error))
-.
-1395a
-#if defined(__LIBRETRO__) && (defined(__ANDROID__) || defined(__APPLE__) || defined(_WIN32) || defined(GOOSE_LIBRETRO_STATIC_DEPS))
-  // Android/Apple/Windows libretro builds link shaderc statically — assign function pointers directly.
-#define ASSIGN_FUNC(F) g_dyn_shaderc.F = &::F;
-  DYN_SHADERC_FUNCTIONS(ASSIGN_FUNC)
-#undef ASSIGN_FUNC
-
-  // Standard shaderc lacks DuckStation's custom extensions; use a fallback / disable.
-  g_dyn_shaderc.shaderc_compilation_status_to_string = shaderc_compilation_status_to_string_fallback;
-  g_dyn_shaderc.shaderc_optimize_spv = nullptr;
-
-  compiler = g_dyn_shaderc.shaderc_compiler_initialize();
-  if (!compiler)
-  {
-    Error::SetStringView(error, "shaderc_compiler_initialize() failed");
-    return false;
-  }
-
-  return true;
-#else
-.
 1387a
-  }
-}
 
-// Fallback for DuckStation's custom shaderc_compilation_status_to_string, which is
-// absent from standard/system shaderc builds used by the libretro core.
-static const char* shaderc_compilation_status_to_string_fallback(shaderc_compilation_status status)
-{
-  switch (status)
-  {
-    case shaderc_compilation_status_success: return "success";
-    case shaderc_compilation_status_invalid_stage: return "invalid stage";
-    case shaderc_compilation_status_compilation_error: return "compilation error";
-    case shaderc_compilation_status_internal_error: return "internal error";
-    case shaderc_compilation_status_null_result_object: return "null result object";
-    case shaderc_compilation_status_invalid_assembly: return "invalid assembly";
-    case shaderc_compilation_status_validation_error: return "validation error";
-    case shaderc_compilation_status_transformation_error: return "transformation error";
-    case shaderc_compilation_status_configuration_error: return "configuration error";
-    default: return "unknown error";
+
+
 .
-1385a
+1383a
 #ifdef __SWITCH__
     case RenderAPI::Deko3D:
       return std::make_unique<Deko3DDevice>();
 #endif
 
 .
-1373d
-1372a
+1371d
+1370a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-480,481d
-479a
+471,472d
+470a
       WARNING_LOG("Non-standard GPU device flags: {}", message);
 .
-424d
-423a
+415d
+414a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-46a
+45a
 #endif
 
 #ifdef __SWITCH__
 #include "deko3d_device.h"
 .
-32d
-31a
+31d
+30a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-28d
+27d
 10d
-wq
-PATCHEND
-# Modify: src/util/gpu_device.h
-ed -s 'src/util/gpu_device.h' <<'PATCHEND'
-25a
-#include <unordered_map>
-.
 wq
 PATCHEND
 # Modify: src/util/gpu_types.h
@@ -25758,27 +26220,29 @@ void PollRequests()
 PATCHEND
 # Modify: src/util/image.cpp
 ed -s 'src/util/image.cpp' <<'PATCHEND'
-467a
+520a
 #endif
 .
-390a
+431a
 #ifndef __LIBRETRO__
+.
+26d
+25a
+#endif
 .
 24a
+#include <limits>
 #ifndef __LIBRETRO__
-#include <plutosvg.h>
-#endif
 .
-21d
 wq
 PATCHEND
 # Modify: src/util/imgui_manager.h
 ed -s 'src/util/imgui_manager.h' <<'PATCHEND'
-299a
+295a
 #endif // !__LIBRETRO__
 .
-276,277d
-38,46d
+279,280d
+40,48d
 4a
 
 #ifdef __LIBRETRO__
@@ -25950,12 +26414,12 @@ wq
 PATCHEND
 # Modify: src/util/media_capture.cpp
 ed -s 'src/util/media_capture.cpp' <<'PATCHEND'
-35s/M/m/
+36s/M/m/
 wq
 PATCHEND
 # Modify: src/util/media_capture.h
 ed -s 'src/util/media_capture.h' <<'PATCHEND'
-77a
+89a
 #endif // !__LIBRETRO__
 .
 4a
@@ -25981,8 +26445,17 @@ cat > 'src/util/media_capture_libretro.h' <<'PATCHEND'
 
 class Error;
 class GPUTexture;
+enum class GPUTextureFormat : u8;
 enum class MediaCaptureBackend : u8
 {
+  MaxCount,
+};
+
+enum class MediaCaptureMode : u8
+{
+  AudioAndVideo,
+  AudioOnly,
+  VideoOnly,
   MaxCount,
 };
 
@@ -25997,6 +26470,7 @@ public:
 
   virtual bool IsCapturingAudio() const { return false; }
   virtual bool IsCapturingVideo() const { return false; }
+  virtual MediaCaptureMode GetCaptureMode() const { return MediaCaptureMode::AudioAndVideo; }
   virtual time_t GetElapsedTime() const { return 0; }
   virtual float GetCaptureThreadUsage() const { return 0.0f; }
   virtual float GetCaptureThreadTime() const { return 0.0f; }
@@ -26009,7 +26483,14 @@ public:
   virtual GPUTexture* GetRenderTexture() { return nullptr; }
   virtual bool DeliverVideoFrame(GPUTexture*) { return false; }
   virtual bool DeliverAudioFrames(const s16*, u32) { return false; }
-  virtual bool BeginCapture(float, Error*) { return false; }
+  virtual bool BeginCapture(MediaCaptureMode mode, float fps, float aspect, u32 width, u32 height,
+                            GPUTextureFormat texture_format, u32 sample_rate, std::string path,
+                            std::string_view video_codec, u32 video_bitrate, std::string_view video_codec_args,
+                            std::string_view audio_codec, u32 audio_bitrate, std::string_view audio_codec_args,
+                            Error* error)
+  {
+    return false;
+  }
   virtual bool EndCapture(Error*) { return true; }
   virtual void Flush() {}
 };
@@ -26170,17 +26651,16 @@ wq
 PATCHEND
 # Modify: src/util/page_fault_handler.cpp
 ed -s 'src/util/page_fault_handler.cpp' <<'PATCHEND'
-367a
+376a
 
   s_installed = false;
 }
 
 #endif
 .
-366a
+375a
 void PageFaultHandler::Uninstall()
 {
-  std::unique_lock lock(s_exception_handler_mutex);
   if (!s_installed)
     return;
 
@@ -26188,15 +26668,18 @@ void PageFaultHandler::Uninstall()
 #if defined(__APPLE__) || defined(__aarch64__)
   sigaction(SIGBUS, &s_prev_sigbus_action, nullptr);
 .
-353d
-352a
+372a
+  s_installed = true;
+.
+363d
+362a
   if (sigaction(SIGBUS, &sa, &s_prev_sigbus_action) != 0)
 .
-346d
-345a
+356d
+355a
   if (sigaction(SIGSEGV, &sa, &s_prev_sigsegv_action) != 0)
 .
-327a
+340a
   // Not our fault - chain to the previous handler (e.g. Mali driver's internal guard-page
   // handler on Android, libsigchain's next entry). Without this, on libretro-Android the
   // CrashSignalHandler call below is a no-op and we loop re-running the faulting instruction.
@@ -26220,27 +26703,23 @@ void PageFaultHandler::Uninstall()
   }
 
 .
-263d
-262a
-  const bool is_write = exception_pc ? IsStoreInstruction(exception_pc) : false;
-.
-247a
+269a
+
+static bool s_installed = false;
 static struct sigaction s_prev_sigsegv_action;
 #if defined(__APPLE__) || defined(__aarch64__)
 static struct sigaction s_prev_sigbus_action;
 #endif
 .
-240d
-239a
+266d
+265a
 void PageFaultHandler::Uninstall()
 {
-  std::unique_lock lock(s_exception_handler_mutex);
-  if (!s_installed)
+  if (!s_veh_handle)
     return;
 
   RemoveVectoredExceptionHandler(s_veh_handle);
   s_veh_handle = nullptr;
-  s_installed = false;
 }
 
 #elif defined(__SWITCH__)
@@ -26441,16 +26920,17 @@ void PageFaultHandler::Uninstall()
 
 #elif (!defined(__ANDROID__) || defined(__LIBRETRO__))
 .
-229,230d
-228a
+256,257d
+255a
   s_veh_handle = AddVectoredExceptionHandler(1, ExceptionHandler);
   if (!s_veh_handle)
 .
-188a
+230a
+
 static PVOID s_veh_handle = nullptr;
 .
-18d
-17a
+15d
+14a
 #elif defined(__linux__) && (!defined(__ANDROID__) || defined(__LIBRETRO__))
 .
 wq
@@ -26590,14 +27070,14 @@ wq
 PATCHEND
 # Modify: src/util/vulkan_device.cpp
 ed -s 'src/util/vulkan_device.cpp' <<'PATCHEND'
-1705s/^/  /
-1706a
+1700s/^/  /
+1701a
     m_external_device = false;
 .
-1704a
+1699a
     if (!m_external_device)
 .
-1665a
+1660a
 bool VulkanDevice::CreateDeviceFromExternal(VkPhysicalDevice physical_device, VkDevice device, VkQueue graphics_queue,
                                             u32 graphics_queue_family_index, CreateFlags create_flags, Error* error)
 {
@@ -26690,7 +27170,7 @@ void VulkanDevice::SetQueueLockCallbacks(QueueCallback lock, QueueCallback unloc
 }
 
 .
-1578a
+1573a
   // If external device handles were pre-set (libretro Vulkan), use them instead of creating our own.
   if (m_pending_external_device != VK_NULL_HANDLE)
   {
@@ -26706,7 +27186,7 @@ void VulkanDevice::SetQueueLockCallbacks(QueueCallback lock, QueueCallback unloc
   }
 
 .
-1392a
+1386a
 }
 
 void VulkanDevice::DeferSemaphoreDestruction(VkSemaphore object)
@@ -26714,7 +27194,7 @@ void VulkanDevice::DeferSemaphoreDestruction(VkSemaphore object)
   m_cleanup_objects.emplace_back(GetCurrentFenceCounter(),
                                  [this, object]() { vkDestroySemaphore(m_device, object, nullptr); });
 .
-1361a
+1355a
 void VulkanDevice::SubmitCommandBufferAndSignal(VkSemaphore signal_semaphore)
 {
   if (InRenderPass())
@@ -26726,13 +27206,13 @@ void VulkanDevice::SubmitCommandBufferAndSignal(VkSemaphore signal_semaphore)
 }
 
 .
-1228a
+1222a
 
   if (m_queue_unlock_callback)
     m_queue_unlock_callback();
 
 .
-1226a
+1220a
   else if (signal_semaphore != VK_NULL_HANDLE)
   {
     submit_info.pSignalSemaphores = &signal_semaphore;
@@ -26742,8 +27222,8 @@ void VulkanDevice::SubmitCommandBufferAndSignal(VkSemaphore signal_semaphore)
   if (m_queue_lock_callback)
     m_queue_lock_callback();
 .
-1163d
-1162a
+1157d
+1156a
                                              bool explicit_present, VkSemaphore signal_semaphore)
 .
 wq
