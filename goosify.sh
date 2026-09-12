@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Patch: 3b30876e92f28faeaba06bcfa562939c7107961e → GooseStation 0.6.9 WORKING
+# Patch: c66b2694da65cece8886ed3d4a069098831f8358 → GooseStation 0.6.9 WORKING
 # M = smart ed (indent→s, del→d, add→a), A = copy file, D = rm
 set -e
 echo 'GOOSIFYING...'
@@ -18702,13 +18702,13 @@ wq
 PATCHEND
 # Modify: src/util/dyn_libs.cpp
 ed -s 'src/util/dyn_libs.cpp' <<'PATCHEND'
-329,335s/^  //
-337s/^                      /                    /
-338s/^                    /  /
-363a
+335,341s/^  //
+343s/^                      /                    /
+344s/^                    /  /
+369a
 #endif
 .
-358a
+364a
 #if defined(__LIBRETRO__) && (defined(__ANDROID__) || defined(__APPLE__) || defined(_WIN32) || defined(GOOSE_LIBRETRO_STATIC_DEPS))
   static bool s_spirv_cross_initialized = false;
   if (s_spirv_cross_initialized)
@@ -18724,12 +18724,12 @@ ed -s 'src/util/dyn_libs.cpp' <<'PATCHEND'
   return true;
 #else
 .
-338a
+344a
 
   return true;
 #endif
 .
-337a
+343a
                   }))
   {
     return false;
@@ -18740,14 +18740,14 @@ ed -s 'src/util/dyn_libs.cpp' <<'PATCHEND'
     if (!g_dyn_shaderc.shaderc_compilation_status_to_string)
       g_dyn_shaderc.shaderc_compilation_status_to_string = &shaderc_compilation_status_to_string_fallback;
 .
-327,328d
-326a
+333,334d
+332a
   static constexpr DynLibCandidate candidates[] = {{"shaderc_shared", -1}, {"shaderc_shared", 1}, {"shaderc", 1}};
 
   if (!LoadDynLib(candidates, s_locals.shaderc_library, s_locals.shaderc_init_flag, s_shaderc_symbols, error,
                   [](Error* const error) {
 .
-323a
+329a
 #if defined(__LIBRETRO__) && (defined(__ANDROID__) || defined(__APPLE__) || defined(_WIN32) || defined(GOOSE_LIBRETRO_STATIC_DEPS))
   if (compiler)
     return true;
@@ -18769,7 +18769,7 @@ ed -s 'src/util/dyn_libs.cpp' <<'PATCHEND'
   return true;
 #else
 .
-321a
+327a
 static const DynamicLibrary::OptionalSymbolTable s_shaderc_optional_symbols[] = {
 #define RESOLVE_SYMBOL(F) {#F, (void**)&g_dyn_shaderc.F, false},
   DYN_SHADERC_OPTIONAL_FUNCTIONS(RESOLVE_SYMBOL)
@@ -18794,16 +18794,16 @@ static const char* shaderc_compilation_status_to_string_fallback(shaderc_compila
 }
 
 .
-314a
+320a
 #endif // __LIBRETRO__
 .
-218a
+224a
 #ifndef __LIBRETRO__
 .
-164a
+162a
 #endif // __LIBRETRO__
 .
-135a
+133a
 static bool LoadDynLib(const char* libname, int major_version, DynamicLibrary& dynlib, std::once_flag& once_flag,
                        std::span<const DynamicLibrary::SymbolTable> symbols, Error* const error,
                        bool (*extra_loader)(Error* const) = nullptr)
@@ -18814,8 +18814,8 @@ static bool LoadDynLib(const char* libname, int major_version, DynamicLibrary& d
 
 #ifndef __LIBRETRO__
 .
-119,120d
-118a
+117,118d
+116a
       if (lib.Open(DynamicLibrary::GetVersionedFilename(candidate.libname, candidate.major_version).c_str(), &lerror))
       {
         opened = true;
@@ -18828,13 +18828,13 @@ static bool LoadDynLib(const char* libname, int major_version, DynamicLibrary& d
       ERROR_LOG("Failed to load {}: {}", candidates.front().libname, lerror.GetDescription());
       Error::SetStringFmt(error, "Failed to load {}: {}", candidates.front().libname, lerror.GetDescription());
 .
-116,117d
-115a
+114,115d
+113a
     bool opened = false;
     for (const DynLibCandidate& candidate : candidates)
 .
-113d
-112a
+111d
+110a
   const char* libname;
   int major_version;
 };
@@ -18845,59 +18845,59 @@ static bool LoadDynLib(std::span<const DynLibCandidate> candidates, DynamicLibra
 {
   std::call_once(once_flag, [&candidates, &dynlib, &symbols, extra_loader, error]() {
 .
-109,111d
-108a
+107,109d
+106a
 struct DynLibCandidate
 .
-106a
+104a
 #endif
 .
-103a
+101a
 #ifndef __LIBRETRO__
 .
-95a
+93a
 #endif
 .
-92a
+90a
 #ifndef __LIBRETRO__
-.
-89a
-#endif
 .
 87a
-#ifndef __LIBRETRO__
+#endif
 .
-81a
-  std::once_flag shaderc_optional_init_flag;
+85a
+#ifndef __LIBRETRO__
 .
 79a
+  std::once_flag shaderc_optional_init_flag;
+.
+77a
 #endif
 .
-72a
+70a
 #ifndef __LIBRETRO__
 .
-66a
+64a
 #endif
 .
-62a
+60a
 #ifndef __LIBRETRO__
 .
-54a
+52a
 #endif
-.
-51a
-#ifndef __LIBRETRO__
 .
 49a
-#endif
-.
-47a
 #ifndef __LIBRETRO__
 .
-45a
+48a
 #endif
 .
-42a
+46a
+#ifndef __LIBRETRO__
+.
+44a
+#endif
+.
+41a
 #ifndef __LIBRETRO__
 .
 40a
