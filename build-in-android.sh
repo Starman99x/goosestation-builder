@@ -25,8 +25,8 @@ JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 # lzhiyong/termux-ndk provides aarch64 prebuilt tools required to run on arm64 Android.
 # Distinct from the SnowNF/Google NDK used by Docker/Linux builds — keep separate cache path.
 NDK_DIR="${TERMUX_NDK_DIR:-${CACHE_DIR}/android-ndk-r29-aarch64-termux}"
-NDK_ARCHIVE="${CACHE_DIR}/android-ndk-r29-aarch64.7z"
-NDK_DOWNLOAD_URL="https://github.com/lzhiyong/termux-ndk/releases/download/android-ndk/android-ndk-r29-aarch64.7z"
+NDK_ARCHIVE="${CACHE_DIR}/android-ndk-r29-aarch64.tar.xz"
+NDK_DOWNLOAD_URL="https://github.com/lzhiyong/termux-ndk/releases/download/android-ndk/android-ndk-r29-aarch64.tar.xz"
 
 # ── 1. Termux packages ────────────────────────────────────────────────────────
 
@@ -36,7 +36,7 @@ echo "==> running apt full-upgrade to avoid breaking curl..."
 DEBIAN_FRONTEND=noninteractive apt full-upgrade -y -o Dpkg::Options::='--force-confnew'
 
 echo "==> Installing Termux packages..."
-pkg install -y cmake clang lld llvm binutils make git curl p7zip ed xz-utils zstd rsync
+pkg install -y cmake clang lld llvm binutils make git curl ed xz-utils zstd rsync
 
 # ── 2. NDK r29 (lzhiyong aarch64 build) ──────────────────────────────────────
 
@@ -47,8 +47,8 @@ if [ ! -d "$NDK_DIR" ] && [ "${SKIP_NDK_DOWNLOAD:-0}" != "1" ]; then
         curl -fL --progress-bar -o "${NDK_ARCHIVE}.tmp" "$NDK_DOWNLOAD_URL"
         mv "${NDK_ARCHIVE}.tmp" "$NDK_ARCHIVE"
     fi
-    echo "==> Extracting NDK (~333 MB, may take a minute)..."
-    7z x "$NDK_ARCHIVE" -o"${CACHE_DIR}" -y
+    echo "==> Extracting NDK (may take a minute)..."
+    tar -xJf "$NDK_ARCHIVE" -C "${CACHE_DIR}"
     # Normalize archive top-dir to $NDK_DIR (lzhiyong archive root varies).
     for cand in android-ndk-r29 android-ndk-r29-aarch64; do
         if [ -d "${CACHE_DIR}/${cand}" ] && [ ! -d "$NDK_DIR" ]; then
