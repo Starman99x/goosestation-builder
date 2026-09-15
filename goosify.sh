@@ -2676,6 +2676,11 @@ inline void RequestExitBigPicture() {}
 inline const char* GetDefaultFullscreenUITheme() { return ""; }
 } // namespace Host
 PATCHEND
+# Modify: src/core/fullscreenui_settings.cpp
+ed -s 'src/core/fullscreenui_settings.cpp' <<'PATCHEND'
+3344s/1/2/2
+wq
+PATCHEND
 # Modify: src/core/game_database.cpp
 ed -s 'src/core/game_database.cpp' <<'PATCHEND'
 1553a
@@ -2885,6 +2890,11 @@ inline void OnSystemResumed() {}
 PATCHEND
 # Modify: src/core/gpu.cpp
 ed -s 'src/core/gpu.cpp' <<'PATCHEND'
+629,633s/^/  /
+297s/16/32/
+1226s/16/32/
+1228s/16/32/
+1230s/16/32/
 1462s/ALWAYS_INLINE //
 3949a
 
@@ -2916,6 +2926,73 @@ ed -s 'src/core/gpu.cpp' <<'PATCHEND'
 1777a
   const double frames_per_window = s_locals.GPUSTAT.pal_mode ? 50.0 : 60.0;
 .
+1635,1636d
+1634a
+      lines_to_draw -
+      BoolToUInt32(prev_tick >= static_cast<TickCount>(s_locals.crtc_state.horizontal_active_end)) +
+      BoolToUInt32(s_locals.crtc_state.current_tick_in_scanline >=
+                   static_cast<TickCount>(s_locals.crtc_state.horizontal_active_end));
+.
+1618,1619d
+1617a
+  u32 lines_to_draw = static_cast<u32>(s_locals.crtc_state.current_tick_in_scanline /
+                                       static_cast<TickCount>(s_locals.crtc_state.horizontal_total));
+  s_locals.crtc_state.current_tick_in_scanline %= static_cast<TickCount>(s_locals.crtc_state.horizontal_total);
+.
+1608,1609d
+1607a
+        BoolToUInt32(s_locals.crtc_state.current_tick_in_scanline >=
+                     static_cast<TickCount>(s_locals.crtc_state.horizontal_active_end)) -
+        BoolToUInt32(prev_tick >= static_cast<TickCount>(s_locals.crtc_state.horizontal_active_end));
+.
+1600d
+1599a
+  if (s_locals.crtc_state.current_tick_in_scanline < static_cast<TickCount>(s_locals.crtc_state.horizontal_total))
+.
+1574,1575d
+1573a
+    (s_locals.crtc_state.current_tick_in_scanline <
+       static_cast<TickCount>(s_locals.crtc_state.horizontal_active_start) ||
+     s_locals.crtc_state.current_tick_in_scanline >=
+       static_cast<TickCount>(s_locals.crtc_state.horizontal_active_end));
+.
+1568d
+1567a
+  return (ticks >= static_cast<TickCount>(s_locals.crtc_state.horizontal_total));
+.
+1553,1554d
+1552a
+      ticks_until_hblank_start_or_end = static_cast<TickCount>(s_locals.crtc_state.horizontal_active_end) -
+                                        s_locals.crtc_state.current_tick_in_scanline;
+.
+1548,1549d
+1547a
+      ticks_until_hblank_start_or_end = static_cast<TickCount>(s_locals.crtc_state.horizontal_active_start) -
+                                        s_locals.crtc_state.current_tick_in_scanline;
+.
+1546d
+1545a
+    else if (s_locals.crtc_state.current_tick_in_scanline <
+             static_cast<TickCount>(s_locals.crtc_state.horizontal_active_start))
+.
+1544d
+1543a
+                                        static_cast<TickCount>(s_locals.crtc_state.horizontal_active_start);
+.
+1542d
+1541a
+      ticks_until_hblank_start_or_end = static_cast<TickCount>(s_locals.crtc_state.horizontal_total) -
+.
+1540d
+1539a
+    if (s_locals.crtc_state.current_tick_in_scanline >=
+        static_cast<TickCount>(s_locals.crtc_state.horizontal_active_end))
+.
+1525,1526d
+1524a
+  TickCount ticks_until_event = lines_until_event * static_cast<TickCount>(s_locals.crtc_state.horizontal_total) -
+                                s_locals.crtc_state.current_tick_in_scanline;
+.
 1486a
 
 #ifdef __LIBRETRO__
@@ -2930,6 +3007,15 @@ u16 GPU::GetDisplayAddressStartX()
 }
 #endif
 .
+1235d
+1234a
+  cs.current_tick_in_scanline %= static_cast<TickCount>(cs.horizontal_total);
+.
+1232,1233d
+1231a
+    static_cast<u32>(System::ScaleTicksToOverclock(static_cast<TickCount>(cs.horizontal_active_end)));
+  cs.horizontal_total = static_cast<u32>(System::ScaleTicksToOverclock(static_cast<TickCount>(cs.horizontal_total)));
+.
 1206d
 1205a
   else if (!s_locals.GPUSTAT.pal_mode && ForcesPALTiming(force_timing))
@@ -2938,6 +3024,14 @@ u16 GPU::GetDisplayAddressStartX()
 1187a
   if (s_locals.GPUSTAT.pal_mode && ForcesNTSCTiming(force_timing))
 .
+1184d
+1183a
+    (std::min<u32>(cs.regs.X2.GetValue(), cs.horizontal_total) / cs.dot_clock_divider) * cs.dot_clock_divider;
+.
+1182d
+1181a
+    (std::min<u32>(cs.regs.X1.GetValue(), cs.horizontal_total) / cs.dot_clock_divider) * cs.dot_clock_divider;
+.
 1172a
   // The video clock is the console's, regardless of which timing is being forced; only the x2
   // modes change it. 709379/715909 CRTC ticks per 451584 system ticks == 53203425/53693175Hz.
@@ -2945,6 +3039,11 @@ u16 GPU::GetDisplayAddressStartX()
   s_locals.crtc_ticks_numerator =
     (s_locals.console_is_pal ? 709379u : 715909u) * GetCRTCClockMultiplier(force_timing);
 
+.
+1028d
+1027a
+  const TickCount ticks_per_frame =
+    static_cast<TickCount>(cs.horizontal_total) * static_cast<TickCount>(cs.vertical_total);
 .
 997d
 996a
@@ -2961,6 +3060,31 @@ u16 GPU::GetDisplayAddressStartX()
   // 53693175Hz for NTSC, 53203425Hz for PAL, doubled in the x2 force-timing modes.
   return static_cast<TickCount>(s_locals.crtc_ticks_numerator * 75u);
 .
+633a
+  }
+.
+628a
+  if (sw.GetVersion() < 88) [[unlikely]]
+  {
+    // Horizontal CRTC fields were u16, sized for the old 1000% overclock cap.
+    u16 horizontal_total_16 = Truncate16(s_locals.crtc_state.horizontal_total);
+    u16 horizontal_display_start_16 = Truncate16(s_locals.crtc_state.horizontal_display_start);
+    u16 horizontal_display_end_16 = Truncate16(s_locals.crtc_state.horizontal_display_end);
+    sw.Do(&horizontal_total_16);
+    sw.Do(&s_locals.crtc_state.horizontal_visible_start);
+    sw.Do(&s_locals.crtc_state.horizontal_visible_end);
+    sw.Do(&horizontal_display_start_16);
+    sw.Do(&horizontal_display_end_16);
+    if (sw.IsReading())
+    {
+      s_locals.crtc_state.horizontal_total = horizontal_total_16;
+      s_locals.crtc_state.horizontal_display_start = horizontal_display_start_16;
+      s_locals.crtc_state.horizontal_display_end = horizontal_display_end_16;
+    }
+  }
+  else
+  {
+.
 440a
     // Retire the ticks accrued under the old video clock before changing it, otherwise the x2
     // modes would convert up to a frame's worth of pending system ticks at the wrong rate.
@@ -2968,11 +3092,23 @@ u16 GPU::GetDisplayAddressStartX()
       SynchronizeCRTC();
 
 .
-324a
+323a
+
   // CRTC ticks elapsed per 451584 system ticks, i.e. the video clock divided by 75. Derived in
   // UpdateCRTCConfig() from the console's region and the force-timing clock multiplier.
   u32 crtc_ticks_numerator = 715909;
-
+.
+294,295d
+293a
+  u32 horizontal_active_start;
+  u32 horizontal_active_end;
+.
+289,290d
+288a
+  // Horizontal fields are in overclock-scaled dots: at the 2000% cap they reach 3413*20 = 68260,
+  // so they must stay wider than u16. Vertical fields count lines and are never scaled.
+  u32 horizontal_display_start;
+  u32 horizontal_display_end;
 .
 142a
 }
@@ -3622,6 +3758,9 @@ wq
 PATCHEND
 # Modify: src/core/justifier.cpp
 ed -s 'src/core/justifier.cpp' <<'PATCHEND'
+76s/^/  /
+69s/16/32/
+239s/16/32/
 297a
 }
 
@@ -3650,10 +3789,28 @@ void Justifier::SetNormalizedPosition(float norm_x, float norm_y, bool offscreen
     m_injected_display_pos.reset();
   }
 .
+76a
+  }
+.
+75a
+  if (sw.GetVersion() < 88) [[unlikely]]
+  {
+    // m_irq_tick was u16, sized for the old 1000% overclock cap.
+    u16 irq_tick_16 = Truncate16(irq_tick);
+    sw.Do(&irq_tick_16);
+    irq_tick = irq_tick_16;
+  }
+  else
+  {
+.
+15a
+#include "common/bitutils.h"
+.
 wq
 PATCHEND
 # Modify: src/core/justifier.h
 ed -s 'src/core/justifier.h' <<'PATCHEND'
+91s/16/32/
 96a
   std::optional<GSVector2> m_injected_display_pos;
 .
@@ -3779,6 +3936,11 @@ public:
 inline bool Load(const std::string&, Error*) { return false; }
 
 } // namespace PSFLoader
+PATCHEND
+# Modify: src/core/save_state_version.h
+ed -s 'src/core/save_state_version.h' <<'PATCHEND'
+9s/7/8/
+wq
 PATCHEND
 # Modify: src/core/settings.cpp
 ed -s 'src/core/settings.cpp' <<'PATCHEND'
@@ -6006,6 +6168,11 @@ inline void StopFullscreenUI()
 }
 #else
 .
+wq
+PATCHEND
+# Modify: src/duckstation-qt/consolesettingswidget.ui
+ed -s 'src/duckstation-qt/consolesettingswidget.ui' <<'PATCHEND'
+143s/1/2/
 wq
 PATCHEND
 mkdir -p 'src/goosestation-libretro'
@@ -12734,7 +12901,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
       "goosestation_cpu_overclock", "CPU Overclock", "Overclock",
       "Overclock or underclock the emulated CPU. May improve or break games.",
       nullptr, "system",
-      {{"10", "10% (Underclock)"}, {"15", "15% (Underclock)"}, {"20", "20% (Underclock)"}, {"25", "25% (Underclock)"}, {"30", "30% (Underclock)"}, {"35", "35% (Underclock)"}, {"40", "40% (Underclock)"}, {"45", "45% (Underclock)"}, {"50", "50% (Underclock)"}, {"60", "60% (Underclock)"}, {"70", "70% (Underclock)"}, {"75", "75% (Underclock)"}, {"80", "80% (Underclock)"}, {"90", "90% (Underclock)"}, {"100", "100% (Default)"}, {"110", "110%"}, {"125", "125%"}, {"133", "133%"}, {"150", "150%"}, {"175", "175%"}, {"200", "200%"}, {"225", "225%"}, {"250", "250%"}, {"275", "275%"}, {"300", "300%"}, {"350", "350%"}, {"400", "400%"}, {"450", "450%"}, {"500", "500%"}, {"550", "550%"}, {"600", "600%"}, {"650", "650%"}, {"700", "700%"}, {"750", "750%"}, {"800", "800%"}, {"850", "850%"}, {"900", "900%"}, {"950", "950%"}, {"1000", "1000%"}, {nullptr, nullptr}},
+      {{"10", "10% (Underclock)"}, {"15", "15% (Underclock)"}, {"20", "20% (Underclock)"}, {"25", "25% (Underclock)"}, {"30", "30% (Underclock)"}, {"35", "35% (Underclock)"}, {"40", "40% (Underclock)"}, {"45", "45% (Underclock)"}, {"50", "50% (Underclock)"}, {"60", "60% (Underclock)"}, {"70", "70% (Underclock)"}, {"75", "75% (Underclock)"}, {"80", "80% (Underclock)"}, {"90", "90% (Underclock)"}, {"100", "100% (Default)"}, {"110", "110%"}, {"125", "125%"}, {"133", "133%"}, {"150", "150%"}, {"175", "175%"}, {"200", "200%"}, {"225", "225%"}, {"250", "250%"}, {"275", "275%"}, {"300", "300%"}, {"350", "350%"}, {"400", "400%"}, {"450", "450%"}, {"500", "500%"}, {"550", "550%"}, {"600", "600%"}, {"650", "650%"}, {"700", "700%"}, {"750", "750%"}, {"800", "800%"}, {"850", "850%"}, {"900", "900%"}, {"950", "950%"}, {"1000", "1000%"}, {"1050", "1050%"}, {"1100", "1100%"}, {"1150", "1150%"}, {"1200", "1200%"}, {"1250", "1250%"}, {"1300", "1300%"}, {"1350", "1350%"}, {"1400", "1400%"}, {"1450", "1450%"}, {"1500", "1500%"}, {"1550", "1550%"}, {"1600", "1600%"}, {"1650", "1650%"}, {"1700", "1700%"}, {"1750", "1750%"}, {"1800", "1800%"}, {"1850", "1850%"}, {"1900", "1900%"}, {"1950", "1950%"}, {"2000", "2000%"}, {nullptr, nullptr}},
       "100"
     },
     {
