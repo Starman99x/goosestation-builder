@@ -25,7 +25,7 @@ input_descriptors = "true"
 disk_control = "true"
 
 # BIOS / Firmware
-firmware_count = 7
+firmware_count = 8
 firmware0_desc = "psxonpsp660.bin (PSP PS1 BIOS)"
 firmware0_path = "psxonpsp660.bin"
 firmware0_opt = "true"
@@ -47,7 +47,10 @@ firmware5_opt = "true"
 firmware6_desc = "PSX-XBOO.ROM-512K (no$psx bios 512K)"
 firmware6_path = "PSX-XBOO.ROM-512K"
 firmware6_opt = "true"
+firmware7_desc = "scph1001.bin (PS1 US BIOS)"
+firmware7_path = "scph1001.bin"
+firmware7_opt = "true"
 
-notes = "(!) psxonpsp660.bin (md5): c53ca5908936d412331790f4426c6c33|(!) scph5500.bin (md5): 8dd7d5296a650fac7319bce665a6a53c|(!) scph5501.bin (md5): 490f666e1afb15b7362b406ed1cea246|(!) scph5502.bin (md5): 32736f17079d0b2b7024407c39bd3050|(!) ps1_rom.bin (md5): 81bbe60ba7a3d1cea1d48c14cbcc647b|(!) PSX-XBOO.ROM (md5): 6d2d7d64d5a6a9dfe86b514f10046313|(!) PSX-XBOO.ROM-512K (md5): fa20b6f2cf54b6825209d6b40ec91c15"
+notes = "(!) psxonpsp660.bin (md5): c53ca5908936d412331790f4426c6c33|(!) scph5500.bin (md5): 8dd7d5296a650fac7319bce665a6a53c|(!) scph5501.bin (md5): 490f666e1afb15b7362b406ed1cea246|(!) scph5502.bin (md5): 32736f17079d0b2b7024407c39bd3050|(!) scph1001.bin (md5): 924e392ed05558ffdb115408c263dccf|(!) ps1_rom.bin (md5): 81bbe60ba7a3d1cea1d48c14cbcc647b|(!) PSX-XBOO.ROM (md5): 6d2d7d64d5a6a9dfe86b514f10046313|(!) PSX-XBOO.ROM-512K (md5): fa20b6f2cf54b6825209d6b40ec91c15"
 
 description = "GooseStation is a Sony PlayStation libretro core based on goosified DuckStation. A BIOS ROM image is required."

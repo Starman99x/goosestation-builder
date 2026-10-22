@@ -2084,9 +2084,19 @@ PATCHEND
 # Modify: src/core/bios.cpp
 ed -s 'src/core/bios.cpp' <<'PATCHEND'
 212s/^/  /
+234s/WARNING/DEV/
+414s/WARNING/DEV/
 468d
 467a
     if (fd.Size != BIOS_SIZE && fd.Size != BIOS_SIZE_HALF && fd.Size != BIOS_SIZE_PS2 && fd.Size != BIOS_SIZE_PS3)
+.
+421a
+
+    if (!found_image->info && !HasPS1BIOSSignature(found_image->data))
+    {
+      DEV_LOG("Skipping '{}': not a PS1 BIOS image", fd.FileName.c_str());
+      continue;
+    }
 .
 412d
 411a
@@ -2112,9 +2122,30 @@ ed -s 'src/core/bios.cpp' <<'PATCHEND'
 193a
   if (size != BIOS_SIZE && size != BIOS_SIZE_HALF && size != BIOS_SIZE_PS2 && size != BIOS_SIZE_PS3)
 .
+147a
+
+static constexpr std::string_view s_ps1_bios_signatures[] = {"Sony Computer Entertainment Inc.", "nocash"};
+static constexpr u32 s_ps1_bios_signature_offset = 0x108;
+
+static bool HasPS1BIOSSignature(std::span<const u8> image)
+{
+  for (const std::string_view signature : s_ps1_bios_signatures)
+  {
+    if (image.size() >= (s_ps1_bios_signature_offset + signature.size()) &&
+        std::memcmp(&image[s_ps1_bios_signature_offset], signature.data(), signature.size()) == 0)
+    {
+      return true;
+    }
+  }
+
+  return false;
+}
+.
 138a
   {"PSX-XBOO (nocash PSX BIOS)", nullptr, nullptr, ConsoleRegion::Auto, false, ImageInfo::FastBootPatch::Unsupported, 200, MakeHashFromString("fa20b6f2cf54b6825209d6b40ec91c15")},
   {"PSX-XBOO (nocash PSX BIOS, 256K)", nullptr, nullptr, ConsoleRegion::Auto, false, ImageInfo::FastBootPatch::Unsupported, 200, MakeHashFromString("6d2d7d64d5a6a9dfe86b514f10046313")},
+  {"PSP, SCPH-1000R (v4.5 05-25-00 J)", "4.5", "psxonpsp660.bin", ConsoleRegion::Auto, false, ImageInfo::FastBootPatch::Unsupported, 150, MakeHashFromString("c53ca5908936d412331790f4426c6c33")},
+  {"PS3 (v5.0 06-23-03 A)", "5.0", "ps1_rom.bin", ConsoleRegion::Auto, false, ImageInfo::FastBootPatch::Unsupported, 150, MakeHashFromString("81bbe60ba7a3d1cea1d48c14cbcc647b")},
 .
 wq
 PATCHEND
@@ -9377,7 +9408,7 @@ static void DuckStationLogCallback(void* pUserParam, Log::MessageCategory cat,
   static constexpr retro_log_level s_level_map[] = {
     RETRO_LOG_DEBUG, // None
     RETRO_LOG_ERROR, // Error
-    RETRO_LOG_DEBUG, // Warning
+    RETRO_LOG_WARN,  // Warning
     RETRO_LOG_INFO,  // Info
     RETRO_LOG_DEBUG, // Verbose
     RETRO_LOG_DEBUG, // Dev
