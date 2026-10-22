@@ -6209,6 +6209,11 @@ set_target_properties(goosestation_libretro PROPERTIES
   CXX_VISIBILITY_PRESET hidden
 )
 
+# Android launchers boot cores by the "_libretro_android" filename convention.
+if(ANDROID)
+  set_target_properties(goosestation_libretro PROPERTIES OUTPUT_NAME "goosestation_libretro_android")
+endif()
+
 # LIBRETRO_HEADERS_DIR: path containing libretro.h, libretro_vulkan.h, etc.
 # Defaults to current source dir for local dev; ebuild overrides to packaging/libretro/.
 if(NOT DEFINED LIBRETRO_HEADERS_DIR)

@@ -159,9 +159,9 @@ LINUX_STATIC_SO := $(LINUX_STATIC_DIST_DIR)/goosestation_libretro.so
 ANDROID_BUILD_DIR ?= $(CACHE_DIR)/android
 ANDROID_DEPS_DIR ?= $(ANDROID_BUILD_DIR)/deps
 
-ANDROID_BUILT := $(BUILD_ROOT)/android/src/goosestation-libretro/goosestation_libretro.so
-ANDROID_UNSTRIPPED := $(DIST_DIR)/android/goosestation_libretro.unstripped.so
-ANDROID_SO := $(DIST_DIR)/android/goosestation_libretro.so
+ANDROID_BUILT := $(BUILD_ROOT)/android/src/goosestation-libretro/goosestation_libretro_android.so
+ANDROID_UNSTRIPPED := $(DIST_DIR)/android/goosestation_libretro_android.unstripped.so
+ANDROID_SO := $(DIST_DIR)/android/goosestation_libretro_android.so
 
 linux: $(LINUX_SO)
 linux-unstripped: $(LINUX_UNSTRIPPED)

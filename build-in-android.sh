@@ -164,19 +164,19 @@ cmake --build "$BUILD_DIR" --parallel "$JOBS" --target goosestation_libretro
 # ── 7. Install ────────────────────────────────────────────────────────────────
 
 mkdir -p "$DIST_DIR"
-BUILT_SO="${BUILD_DIR}/src/goosestation-libretro/goosestation_libretro.so"
+BUILT_SO="${BUILD_DIR}/src/goosestation-libretro/goosestation_libretro_android.so"
 if [ ! -f "$BUILT_SO" ]; then
-    BUILT_SO="$(find "$BUILD_DIR" -name 'goosestation_libretro.so' | head -1)"
+    BUILT_SO="$(find "$BUILD_DIR" -name 'goosestation_libretro_android.so' | head -1)"
 fi
 
 echo "==> Stripping..."
-cp "$BUILT_SO" "${DIST_DIR}/goosestation_libretro.so"
-"${NDK_DIR}/toolchains/llvm/prebuilt/linux-aarch64/bin/llvm-strip" --strip-unneeded "${DIST_DIR}/goosestation_libretro.so"
+cp "$BUILT_SO" "${DIST_DIR}/goosestation_libretro_android.so"
+"${NDK_DIR}/toolchains/llvm/prebuilt/linux-aarch64/bin/llvm-strip" --strip-unneeded "${DIST_DIR}/goosestation_libretro_android.so"
 cp "${SCRIPT_DIR}/goosestation_libretro.info" "${DIST_DIR}/goosestation_libretro.info"
 
 echo ""
 echo "==> Done!"
-echo "  Artifact: ${DIST_DIR}/goosestation_libretro.so"
+echo "  Artifact: ${DIST_DIR}/goosestation_libretro_android.so"
 
 if [ -d ~/storage/shared ] && [ -w ~/storage/shared ]; then
     echo "==> Termux storage already set up; skipping termux-setup-storage."
@@ -184,5 +184,5 @@ else
     termux-setup-storage
 fi
 mkdir -p ~/storage/shared/Retroarch/info
-cp -v "${DIST_DIR}/goosestation_libretro.so"   ~/storage/shared/Download/
+cp -v "${DIST_DIR}/goosestation_libretro_android.so"   ~/storage/shared/Download/
 cp -v "${DIST_DIR}/goosestation_libretro.info" ~/storage/shared/Retroarch/info/
