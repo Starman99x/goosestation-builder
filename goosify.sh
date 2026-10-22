@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Patch: 9cb25f7e9861e8a77e43a8abf13497a47c91a844 → GooseStation 0.6.9 WORKING
+# Patch: 00e2997958d62de79d352cd680ec0c1ad95d491c → GooseStation 0.6.9 WORKING
 # M = smart ed (indent→s, del→d, add→a), A = copy file, D = rm
 set -e
 echo 'GOOSIFYING...'
