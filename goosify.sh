@@ -2145,6 +2145,7 @@ static bool HasPS1BIOSSignature(std::span<const u8> image)
   {"PSX-XBOO (nocash PSX BIOS)", nullptr, nullptr, ConsoleRegion::Auto, false, ImageInfo::FastBootPatch::Unsupported, 200, MakeHashFromString("fa20b6f2cf54b6825209d6b40ec91c15")},
   {"PSX-XBOO (nocash PSX BIOS, 256K)", nullptr, nullptr, ConsoleRegion::Auto, false, ImageInfo::FastBootPatch::Unsupported, 200, MakeHashFromString("6d2d7d64d5a6a9dfe86b514f10046313")},
   {"PSP, SCPH-1000R (v4.5 05-25-00 J)", "4.5", "psxonpsp660.bin", ConsoleRegion::Auto, false, ImageInfo::FastBootPatch::Unsupported, 150, MakeHashFromString("c53ca5908936d412331790f4426c6c33")},
+  {"PS3 (v5.0 06-23-03 A)", "5.0", "ps1_rom.bin", ConsoleRegion::Auto, false, ImageInfo::FastBootPatch::Unsupported, 150, MakeHashFromString("c02a6fbb1b27359f84e92fae8bc21316")},
   {"PS3 (v5.0 06-23-03 A)", "5.0", "ps1_rom.bin", ConsoleRegion::Auto, false, ImageInfo::FastBootPatch::Unsupported, 150, MakeHashFromString("81bbe60ba7a3d1cea1d48c14cbcc647b")},
 .
 wq
