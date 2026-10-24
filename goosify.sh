@@ -181,7 +181,7 @@ if(SWITCH)
   target_compile_definitions(common PUBLIC __SWITCH__)
 endif()
 
-# Dropped upstream with Android support; still needed for liblog (cpuinfo logs via __android_log_vprint).
+# cpuinfo logs via __android_log_vprint (liblog).
 if(ANDROID)
   target_link_libraries(common PRIVATE log)
 endif()
@@ -215,10 +215,9 @@ foreach(_src ${_gs_exclude})
   set_source_files_properties(${_src} PROPERTIES HEADER_FILE_ONLY ON)
 endforeach()
 
-target_sources(core PRIVATE hotkeys_stub.cpp)
+target_sources(core PRIVATE libretro_stubs.cpp)
 target_sources(core PRIVATE
   achievements_libretro.h
-  discord_presence_libretro.h
   fullscreenui_libretro.h
   game_list_libretro.h
   gdb_server_libretro.h
@@ -2667,35 +2666,6 @@ ed -s 'src/core/cpu_recompiler_arm64.h' <<'PATCHEND'
 102s/const //2
 wq
 PATCHEND
-# Modify: src/core/discord_presence.h
-ed -s 'src/core/discord_presence.h' <<'PATCHEND'
-21a
-
-#endif // !__LIBRETRO__
-.
-8a
-
-#ifdef __LIBRETRO__
-#include "discord_presence_libretro.h"
-#else
-.
-wq
-PATCHEND
-mkdir -p 'src/core'
-# Add: src/core/discord_presence_libretro.h
-cat > 'src/core/discord_presence_libretro.h' <<'PATCHEND'
-#pragma once
-
-#include <string_view>
-
-namespace DiscordPresence {
-inline bool Initialize() { return false; }
-inline void Shutdown() {}
-inline void Poll() {}
-inline void Update(bool) {}
-inline void UpdateDetails(std::string_view, std::string_view) {}
-} // namespace DiscordPresence
-PATCHEND
 # Modify: src/core/dma.cpp
 ed -s 'src/core/dma.cpp' <<'PATCHEND'
 1005a
@@ -3719,30 +3689,6 @@ enum class OSDMessageType : u8
 .
 wq
 PATCHEND
-mkdir -p 'src/core'
-# Add: src/core/hotkeys_stub.cpp
-cat > 'src/core/hotkeys_stub.cpp' <<'PATCHEND'
-
-#include "settings.h"
-#include "util/input_manager.h"
-
-#include <array>
-
-void Settings::SetDefaultHotkeyConfig(SettingsInterface& si)
-{
-  si.ClearSection("Hotkeys");
-}
-
-namespace Core {
-
-std::span<const HotkeyInfo> GetHotkeyList()
-{
-  static constexpr std::array<HotkeyInfo, 0> s_hotkeys = {};
-  return s_hotkeys;
-}
-
-} // namespace Core
-PATCHEND
 # Modify: src/core/imgui_overlays.h
 ed -s 'src/core/imgui_overlays.h' <<'PATCHEND'
 50a
@@ -3845,6 +3791,56 @@ ed -s 'src/core/justifier.h' <<'PATCHEND'
 
 .
 wq
+PATCHEND
+mkdir -p 'src/core'
+# Add: src/core/libretro_stubs.cpp
+cat > 'src/core/libretro_stubs.cpp' <<'PATCHEND'
+
+#include "discord_presence.h"
+#include "settings.h"
+#include "util/input_manager.h"
+
+#include <array>
+
+void Settings::SetDefaultHotkeyConfig(SettingsInterface& si)
+{
+  si.ClearSection("Hotkeys");
+}
+
+namespace Core {
+
+std::span<const HotkeyInfo> GetHotkeyList()
+{
+  static constexpr std::array<HotkeyInfo, 0> s_hotkeys = {};
+  return s_hotkeys;
+}
+
+} // namespace Core
+
+namespace DiscordPresence {
+
+bool Initialize()
+{
+  return false;
+}
+
+void Shutdown()
+{
+}
+
+void Poll()
+{
+}
+
+void Update(bool is_new_session)
+{
+}
+
+void UpdateDetails(std::string_view badge_url, std::string_view state)
+{
+}
+
+} // namespace DiscordPresence
 PATCHEND
 # Modify: src/core/lightgun_controller.cpp
 ed -s 'src/core/lightgun_controller.cpp' <<'PATCHEND'
@@ -4046,9 +4042,6 @@ ed -s 'src/core/settings.cpp' <<'PATCHEND'
 #ifdef __SWITCH__
   "Deko3D",
 #endif
-.
-642a
-
 .
 151,155d
 150a
@@ -19270,17 +19263,12 @@ ed -s 'src/util/gpu_device.cpp' <<'PATCHEND'
     return ret;
   }
 .
-1499a
+1493a
+#endif
 
-
-
-.
-1495a
 #ifdef __SWITCH__
     case RenderAPI::Deko3D:
       return std::make_unique<Deko3DDevice>();
-#endif
-
 .
 1483d
 1482a
