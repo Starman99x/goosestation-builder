@@ -100,6 +100,11 @@ endif()
 
 add_subdirectory(dep)
 add_subdirectory(src)
+
+get_target_property(util_interface_includes util INTERFACE_INCLUDE_DIRECTORIES)
+if(util_interface_includes)
+  set_property(TARGET util APPEND PROPERTY INTERFACE_SYSTEM_INCLUDE_DIRECTORIES ${util_interface_includes})
+endif()
 PATCHEND
 mkdir -p 'CMakeModules'
 # Add: CMakeModules/GooseAndroidDepsAliases.cmake
