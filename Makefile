@@ -224,7 +224,6 @@ $(FREEBSD_UNSTRIPPED): prepare $(FREEBSD_DEPS_DIR)/.deps-ready
 		-DCMAKE_MODULE_PATH=$(SRC_DIR)/cmake \
 		-DCMAKE_PREFIX_PATH="$(FREEBSD_DEPS_DIR);/usr/local;$(SRC_DIR)/cmake" \
 		-DCMAKE_CXX_FLAGS="-Wno-invalid-offsetof" \
-		-DCMAKE_SHARED_LINKER_FLAGS="-lryml" \
 		-Wno-dev
 	@echo "==> Building"
 	@$(CMAKE) --build $(BUILD_ROOT)/freebsd --parallel $(JOBS) --target goosestation_libretro
