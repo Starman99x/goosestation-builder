@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Patch: 00e2997958d62de79d352cd680ec0c1ad95d491c → GooseStation 0.6.10 WORKING
+# Patch: dd4a0eb779296a525f8b10b6d9a45911ad6d088f → GooseStation 0.6.11 WORKING
 # M = smart ed (indent→s, del→d, add→a), A = copy file, D = rm
 set -e
 echo 'GOOSIFYING...'
@@ -85,11 +85,9 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-exceptions -fno-rtti")
 
 if("${CMAKE_BUILD_TYPE}" STREQUAL "Release" AND NOT CMAKE_GENERATOR MATCHES "Xcode" AND
    (COMPILER_CLANG OR COMPILER_CLANG_CL OR COMPILER_GCC))
-  file(RELATIVE_PATH source_dir_remap "${CMAKE_BINARY_DIR}" "${CMAKE_SOURCE_DIR}")
-  string(REGEX REPLACE "\/+$" "" source_dir_remap "${source_dir_remap}")
-  set(source_dir_remap_str "\"${CMAKE_SOURCE_DIR}\"=\"${source_dir_remap}\"")
-  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -ffile-prefix-map=${source_dir_remap_str}")
-  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -ffile-prefix-map=${source_dir_remap_str}")
+  set(dir_remap_str "-ffile-prefix-map=\"${CMAKE_SOURCE_DIR}\"=. -ffile-prefix-map=\"${CMAKE_BINARY_DIR}\"=build")
+  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${dir_remap_str}")
+  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${dir_remap_str}")
 endif()
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
@@ -487,6 +485,32 @@ endif()
 
 # Static-link shaderc/spirv-cross on constrained platforms
 include("${CMAKE_SOURCE_DIR}/CMakeModules/GooseLibretroLinking.cmake")
+PATCHEND
+# Modify: README.md
+ed -s 'README.md' <<'PATCHEND'
+165a
+### GooseStation libretro: custom executable with a mounted disc
+
+The `exedisc` subsystem boots a replacement executable using the existing
+DuckStation executable loader while keeping a disc image mounted for asset reads:
+
+```sh
+retroarch -L /path/to/goosestation_libretro.so --subsystem exedisc \
+  "/path/to/game.chd" "/path/to/custom.exe"
+```
+
+Supply the **disc first, executable second**. Both files are required. RetroArch
+also exposes the registered subsystem as **PlayStation Disc with Boot Executable**
+in frontends with subsystem menus. A compatible BIOS is still required. Ordinary
+Load Content behavior is unchanged; standalone executables can be loaded directly.
+
+Only the boot executable is replaced. Later disc reads, including overlays, still
+use the mounted image: rebuild that image separately if those files changed.
+An extensionless PS-X EXE (such as a rebuilt `SCES_028.45`) must be copied to a
+supported filename such as `custom.exe`; this does not change its contents.
+
+.
+wq
 PATCHEND
 mkdir -p 'cmake'
 # Add: cmake/FindPNG.cmake
@@ -1130,7 +1154,7 @@ wq
 PATCHEND
 # Modify: src/common/CMakeLists.txt
 ed -s 'src/common/CMakeLists.txt' <<'PATCHEND'
-125a
+129a
 
 include("${CMAKE_SOURCE_DIR}/CMakeModules/GooseCommonOverrides.cmake")
 .
@@ -1250,27 +1274,27 @@ wq
 PATCHEND
 # Modify: src/common/file_system.cpp
 ed -s 'src/common/file_system.cpp' <<'PATCHEND'
-3053a
+3103a
 #elif defined(__SWITCH__)
   return {};
 .
-2947a
+2997a
 #ifdef __SWITCH__
   if (FileExists(new_path))
     DeleteFile(new_path);
 #endif
 
 .
-2546d
-2545a
+2607d
+2606a
 #elif (!defined(__ANDROID__) || defined(__LIBRETRO__))
 .
-1093d
-1092a
+1139d
+1138a
 #endif // __ANDROID__ && !__LIBRETRO__
 .
-268d
-267a
+317d
+316a
 #if !defined(__ANDROID__) || defined(__LIBRETRO__)
 .
 wq
@@ -1882,15 +1906,15 @@ wq
 PATCHEND
 # Modify: src/common/threading.cpp
 ed -s 'src/common/threading.cpp' <<'PATCHEND'
-943a
+996a
 #elif defined(__SWITCH__)
   (void)name;
 .
-937a
+990a
 #elif defined(_WIN32)
   (void)name;
 .
-897a
+950a
 #elif defined(__SWITCH__)
   u64 core_mask = 0;
   if (R_SUCCEEDED(svcGetInfo(&core_mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0)) && core_mask != 0)
@@ -1898,7 +1922,7 @@ ed -s 'src/common/threading.cpp' <<'PATCHEND'
   else
     return 1;
 .
-840a
+893a
 #elif defined(__SWITCH__)
   return 0;
 .
@@ -1932,13 +1956,13 @@ wq
 PATCHEND
 # Modify: src/common/threading.h
 ed -s 'src/common/threading.h' <<'PATCHEND'
-303a
+315a
 #elif defined(__ANDROID__)
   static constexpr u32 NATIVE_STORAGE_SIZE = (sizeof(void*) == 8) ? 16 : 4;
 #elif defined(__SWITCH__)
   static constexpr u32 NATIVE_STORAGE_SIZE = 12;
 .
-276a
+288a
   static constexpr u32 NATIVE_STORAGE_ALIGNMENT = 8;
 #elif defined(__ANDROID__)
   static constexpr u32 NATIVE_STORAGE_SIZE = (sizeof(void*) == 8) ? 48 : 4;
@@ -1946,15 +1970,15 @@ ed -s 'src/common/threading.h' <<'PATCHEND'
 #elif defined(__SWITCH__)
   static constexpr u32 NATIVE_STORAGE_SIZE = 16;
 .
-275d
-274a
+287d
+286a
 #elif defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
 .
-201a
+206a
 #elif defined(__SWITCH__)
   static constexpr u32 NATIVE_STORAGE_SIZE = 16;
 .
-150a
+155a
 #elif defined(__ANDROID__)
   static constexpr u32 NATIVE_STORAGE_SIZE = (sizeof(void*) == 8) ? 40 : 4;
 #elif defined(__SWITCH__)
@@ -1977,7 +2001,7 @@ wq
 PATCHEND
 # Modify: src/core/CMakeLists.txt
 ed -s 'src/core/CMakeLists.txt' <<'PATCHEND'
-234a
+245a
 
 include("${CMAKE_SOURCE_DIR}/CMakeModules/GooseCoreOverrides.cmake")
 .
@@ -1985,7 +2009,7 @@ wq
 PATCHEND
 # Modify: src/core/achievements.h
 ed -s 'src/core/achievements.h' <<'PATCHEND'
-235a
+251a
 #endif // !__LIBRETRO__
 .
 4a
@@ -2180,18 +2204,18 @@ wq
 PATCHEND
 # Modify: src/core/cdrom.cpp
 ed -s 'src/core/cdrom.cpp' <<'PATCHEND'
-1084s/FullscreenUI::LoadingScreen//
-4472a
+1082s/FullscreenUI::LoadingScreen//
+4405a
 
 #endif
 .
-4175a
+4108a
 #ifdef __LIBRETRO__
   return;
 #else
 
 .
-955a
+953a
 bool CDROM::IsPureDataLoadActive()
 {
   if (s_state.mode.cdda || s_state.mode.xa_enable)
@@ -2230,14 +2254,14 @@ const char* CDROM::GetDriveStateName()
 }
 
 .
-38a
+39a
 #endif
 .
-37a
+38a
 #ifndef __LIBRETRO__
 .
-8d
-7a
+9d
+8a
 
 #include "common/progress_callback.h"
 .
@@ -2255,7 +2279,7 @@ wq
 PATCHEND
 # Modify: src/core/cheats.cpp
 ed -s 'src/core/cheats.cpp' <<'PATCHEND'
-4708a
+4763a
 
 void Cheats::SetLibretroCheat(unsigned index, bool enabled, const char* code_string)
 {
@@ -2279,7 +2303,7 @@ void Cheats::SetLibretroCheat(unsigned index, bool enabled, const char* code_str
     }
   }
 
-  CheatCode::Metadata metadata;
+  CodeMetadata metadata;
   metadata.name = fmt::format("Libretro Cheat {}", index);
   metadata.type = CodeType::Gameshark;
   metadata.activation = CodeActivation::EndFrame;
@@ -2309,21 +2333,21 @@ void Cheats::ClearLibretroCheats()
   }
 }
 .
-1185a
+1227a
   }
   for (const auto& [index, cheat] : s_locals.libretro_cheats)
   {
     if (cheat.enabled && cheat.code->HasRestorableOnDisableEffects())
       cheat.code->Apply();
 .
-1153a
+1195a
   for (const auto& [index, cheat] : s_locals.libretro_cheats)
   {
     if (cheat.enabled)
       cheat.code->ApplyOnDisable(&ret);
   }
 .
-1146a
+1188a
 
   for (const auto& [index, cheat] : s_locals.libretro_cheats)
   {
@@ -2331,10 +2355,10 @@ void Cheats::ClearLibretroCheats()
       cheat.code->Apply();
   }
 .
-1016a
+1056a
   s_locals.libretro_cheats.clear();
 .
-231a
+235a
 
   struct LibretroCheat
   {
@@ -2343,7 +2367,7 @@ void Cheats::ClearLibretroCheats()
   };
   std::map<unsigned, LibretroCheat> libretro_cheats;
 .
-165a
+166a
 #else
   ALWAYS_INLINE bool IsOpen() const { return false; }
   bool Open(bool) { return false; }
@@ -2375,7 +2399,7 @@ wq
 PATCHEND
 # Modify: src/core/cheats.h
 ed -s 'src/core/cheats.h' <<'PATCHEND'
-188a
+203a
 void SetLibretroCheat(unsigned index, bool enabled, const char* code);
 void ClearLibretroCheats();
 
@@ -2393,18 +2417,18 @@ wq
 PATCHEND
 # Modify: src/core/core.cpp
 ed -s 'src/core/core.cpp' <<'PATCHEND'
-784d
-783a
+780d
+779a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-722d
-721a
+718d
+717a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-345a
+341a
 #endif
 .
-344a
+340a
 #ifndef __LIBRETRO__
 .
 51d
@@ -2415,35 +2439,35 @@ wq
 PATCHEND
 # Modify: src/core/cpu_code_cache.cpp
 ed -s 'src/core/cpu_code_cache.cpp' <<'PATCHEND'
-1854d
-1853a
+1867d
+1866a
   // Track the faulting guest PC so future compilations skip fastmem for this
   // site. The backpatched instruction (now a jump to the slow-path thunk) stays
   // in place — no block invalidation needed. The block keeps running.
 .
-1838,1851d
-1823a
+1851,1864d
+1836a
   }
 .
-1822a
+1835a
   {
     WARNING_LOG("HandleFastmemException: no backpatch info for PC={} (fault={})", exception_pc, fault_address);
 .
-1820a
+1833a
   // Backpatch keys are RX/logical addresses on all platforms. On Switch with
   // dual-mapped JIT, vixl's CodeBuffer is reset with the RX address so cursor
   // queries (which become AddLoadStoreInfo's key) match the kernel-reported
   // exception_pc — no translation needed at lookup time.
 .
-1560d
-1559a
+1573d
+1572a
       std::memset(MemMap::GetJITWritePointer(s_locals.far_code_ptr), 0, s_locals.far_code_used);
 .
-1554d
-1553a
+1567d
+1566a
       std::memset(MemMap::GetJITWritePointer(s_locals.code_ptr), 0, s_locals.code_used);
 .
-1459a
+1472a
   // Flush dcache/icache for the new code range before linking it into the LUT.
   // Required now that EndCodeWrite no longer does a global jitTransition* flush.
   MemMap::FlushInstructionCache(const_cast<void*>(block->host_code), block->host_code_size);
@@ -2473,13 +2497,13 @@ wq
 PATCHEND
 # Modify: src/core/cpu_core.cpp
 ed -s 'src/core/cpu_core.cpp' <<'PATCHEND'
-438a
+439a
 #endif
 .
-429d
-426d
-423,424d
-420a
+430d
+427d
+424,425d
+421a
 #ifndef __LIBRETRO__
 .
 12a
@@ -2527,32 +2551,32 @@ PATCHEND
 truncate -s -1 'src/core/cpu_pgxp.h'
 # Modify: src/core/cpu_recompiler_arm64.cpp
 ed -s 'src/core/cpu_recompiler_arm64.cpp' <<'PATCHEND'
-1825s/const //2
-2691d
-2690a
+1816s/const //2
+2676d
+2675a
   Assembler arm_asm;
   arm_asm.GetBuffer()->Reset(static_cast<u8*>(MemMap::GetJITWritePointer(thunk_code)), static_cast<u8*>(thunk_code),
                              thunk_space);
 .
-2287,2289d
-2286a
+2275,2277d
+2274a
   const std::optional<Register> addr_reg =
     g_settings.gpu_pgxp_enable ? std::optional<Register>(WRegister(AllocateTempHostReg(HR_CALLEE_SAVED))) :
                                  std::optional<Register>();
 .
-2200,2202d
-2199a
+2188,2190d
+2187a
   const std::optional<Register> addr_reg =
     g_settings.gpu_pgxp_enable ? std::optional<Register>(WRegister(AllocateTempHostReg(HR_CALLEE_SAVED))) :
                                  std::optional<Register>();
 .
-2073,2075d
-2072a
+2063,2065d
+2062a
   const std::optional<Register> addr_reg =
     g_settings.gpu_pgxp_enable ? std::optional<Register>(WRegister(AllocateTempHostReg(HR_CALLEE_SAVED))) :
                                  std::optional<Register>();
 .
-2012a
+2002a
 
     if (g_settings.cpu_fastmem_mode == CPUFastmemMode::LUT)
     {
@@ -2586,14 +2610,14 @@ ed -s 'src/core/cpu_recompiler_arm64.cpp' <<'PATCHEND'
     }
 
 .
-1992a
+1982a
       armAsm->cbz(RXARG3, &slow_path);
 .
-1987a
+1977a
     Label slow_path, done;
 
 .
-1901a
+1891a
 
     if (g_settings.cpu_fastmem_mode == CPUFastmemMode::LUT)
     {
@@ -2628,10 +2652,10 @@ ed -s 'src/core/cpu_recompiler_arm64.cpp' <<'PATCHEND'
     }
 
 .
-1880a
+1870a
       armAsm->cbz(RXARG3, &slow_path);
 .
-1874a
+1864a
     Label slow_path, done;
 .
 567,568d
@@ -2668,11 +2692,11 @@ wq
 PATCHEND
 # Modify: src/core/dma.cpp
 ed -s 'src/core/dma.cpp' <<'PATCHEND'
-1005a
+1061a
 
 #endif
 .
-940a
+996a
 #ifdef __LIBRETRO__
   return;
 #else
@@ -2744,12 +2768,12 @@ inline const char* GetDefaultFullscreenUITheme() { return ""; }
 PATCHEND
 # Modify: src/core/fullscreenui_settings.cpp
 ed -s 'src/core/fullscreenui_settings.cpp' <<'PATCHEND'
-3386s/1/2/2
+3424s/1/2/2
 wq
 PATCHEND
 # Modify: src/core/game_database.cpp
 ed -s 'src/core/game_database.cpp' <<'PATCHEND'
-1577a
+1651a
 #elif defined(__SWITCH__)
           {
             const int y = parsed_time.tm_year + 1900 - (parsed_time.tm_mon < 2 ? 1 : 0);
@@ -2762,10 +2786,41 @@ ed -s 'src/core/game_database.cpp' <<'PATCHEND'
             entry->release_date = days * 86400 + parsed_time.tm_hour * 3600 + parsed_time.tm_min * 60 + parsed_time.tm_sec;
           }
 .
-991a
+1488a
 #endif
 .
-970a
+1486a
+#ifdef __LIBRETRO__
+  std::optional<DynamicHeapArray<u8>> disc_set_data = Host::ReadResourceFile(DISCSETS_YAML_FILENAME, &error);
+#else
+.
+1480a
+#endif
+.
+1478a
+#ifdef __LIBRETRO__
+  std::optional<DynamicHeapArray<u8>> gamedb_data = Host::ReadResourceFile(GAMEDB_YAML_FILENAME, &error);
+#else
+.
+1228a
+#endif
+.
+1220a
+#ifdef __LIBRETRO__
+  const std::optional<std::time_t> timestamp = Host::GetResourceFileTimestamp(name);
+  if (!timestamp.has_value())
+  {
+    ERROR_LOG("Failed to stat resource file '{}'", name);
+    return 0;
+  }
+
+  return static_cast<u64>(timestamp.value());
+#else
+.
+1040a
+#endif
+.
+1019a
 #ifdef __LIBRETRO__
       ControllerType fallback = ControllerType::None;
       if (supported_controllers & BIT_FOR(ControllerType::DigitalController))
@@ -2783,7 +2838,7 @@ ed -s 'src/core/game_database.cpp' <<'PATCHEND'
       }
 #else
 .
-954a
+1003a
 #ifdef __LIBRETRO__
     ClearControllerFallbacks();
 #endif
@@ -2826,7 +2881,7 @@ wq
 PATCHEND
 # Modify: src/core/game_database.h
 ed -s 'src/core/game_database.h' <<'PATCHEND'
-236a
+242a
 #ifdef __LIBRETRO__
 struct ControllerFallbackRecord
 {
@@ -2844,7 +2899,7 @@ wq
 PATCHEND
 # Modify: src/core/game_list.h
 ed -s 'src/core/game_list.h' <<'PATCHEND'
-201a
+258a
 #endif // !__LIBRETRO__
 .
 4a
@@ -2873,6 +2928,11 @@ cat > 'src/core/game_list_libretro.h' <<'PATCHEND'
 class CDImage;
 
 namespace GameList {
+
+inline constexpr const char* CONFIG_SECTION_NAME = "GameList";
+inline constexpr const char* UI_SECTION_NAME = "UI";
+inline constexpr const char* SETTING_KEY_LOCALIZED_TITLES = "GameListShowLocalizedTitles";
+inline constexpr bool DEFAULT_LOCALIZED_TITLES = true;
 
 enum class EntryType : u8
 {
@@ -2950,80 +3010,80 @@ inline void OnSystemResumed() {}
 PATCHEND
 # Modify: src/core/gpu.cpp
 ed -s 'src/core/gpu.cpp' <<'PATCHEND'
-629,633s/^/  /
-297s/16/32/
-1226s/16/32/
-1228s/16/32/
-1230s/16/32/
-1462s/ALWAYS_INLINE //
-3934a
+643,647s/^/  /
+300s/16/32/
+1249s/16/32/
+1251s/16/32/
+1253s/16/32/
+1488s/ALWAYS_INLINE //
+4061a
 
 #endif
 .
-3882a
+4009a
 #ifdef __LIBRETRO__
   return;
 #else
 
 .
-1774d
-1773a
+1799d
+1798a
             static_cast<double>(s_locals.active_ticks_since_last_update) / frames_per_window);
 .
-1769,1770d
-1768a
+1794,1795d
+1793a
     (static_cast<double>(SystemTicksToGPUTicks(System::ScaleTicksToOverclock(System::MASTER_CLOCK))) *
      (frames_per_window / static_cast<double>(ComputeVerticalFrequency())));
 .
-1766a
+1791a
   // The accumulation window spans frames_per_window frames, i.e. that many divided by the
   // vertical frequency seconds of console time - half a second in the x2 force-timing modes.
 .
-1764d
-1763a
+1789d
+1788a
   if ((frame_number % static_cast<u32>(frames_per_window)) != 0) [[likely]]
 .
-1762a
+1787a
   const double frames_per_window = s_locals.GPUSTAT.pal_mode ? 50.0 : 60.0;
 .
-1625,1626d
-1624a
+1650,1651d
+1649a
     const u32 hblank_timer_ticks =
       lines_to_draw - BoolToUInt32(prev_tick >= static_cast<TickCount>(cs.horizontal_active_end)) +
       BoolToUInt32(cs.current_tick_in_scanline >= static_cast<TickCount>(cs.horizontal_active_end));
 .
-1609,1610d
-1608a
+1634,1635d
+1633a
   u32 lines_to_draw = static_cast<u32>(cs.current_tick_in_scanline / static_cast<TickCount>(cs.horizontal_total));
   cs.current_tick_in_scanline %= static_cast<TickCount>(cs.horizontal_total);
 .
-1599,1600d
-1598a
+1624,1625d
+1623a
       const u32 hblank_timer_ticks =
         BoolToUInt32(cs.current_tick_in_scanline >= static_cast<TickCount>(cs.horizontal_active_end)) -
         BoolToUInt32(prev_tick >= static_cast<TickCount>(cs.horizontal_active_end));
 .
-1592d
-1591a
+1617d
+1616a
   if (cs.current_tick_in_scanline < static_cast<TickCount>(cs.horizontal_total))
 .
-1565,1566d
-1564a
+1590,1591d
+1589a
   cs.in_hblank = (cs.current_tick_in_scanline < static_cast<TickCount>(cs.horizontal_active_start) ||
                   cs.current_tick_in_scanline >= static_cast<TickCount>(cs.horizontal_active_end));
 .
-1559d
-1558a
+1584d
+1583a
   return (ticks >= static_cast<TickCount>(cs.horizontal_total));
 .
-1545d
-1544a
+1571d
+1570a
     {
       ticks_until_hblank_start_or_end = static_cast<TickCount>(cs.horizontal_active_end) - cs.current_tick_in_scanline;
     }
 .
-1540,1543d
-1539a
+1566,1569d
+1565a
     if (cs.current_tick_in_scanline >= static_cast<TickCount>(cs.horizontal_active_end))
     {
       ticks_until_hblank_start_or_end = static_cast<TickCount>(cs.horizontal_total) - cs.current_tick_in_scanline +
@@ -3035,12 +3095,12 @@ ed -s 'src/core/gpu.cpp' <<'PATCHEND'
         static_cast<TickCount>(cs.horizontal_active_start) - cs.current_tick_in_scanline;
     }
 .
-1527d
-1526a
+1553d
+1552a
   TickCount ticks_until_event =
     lines_until_event * static_cast<TickCount>(cs.horizontal_total) - cs.current_tick_in_scanline;
 .
-1486a
+1512a
 
 #ifdef __LIBRETRO__
 bool GPU::IsDisplayAreaColorDepth24()
@@ -3054,32 +3114,32 @@ u16 GPU::GetDisplayAddressStartX()
 }
 #endif
 .
-1235d
-1234a
+1258d
+1257a
   cs.current_tick_in_scanline %= static_cast<TickCount>(cs.horizontal_total);
 .
-1232,1233d
-1231a
+1255,1256d
+1254a
     static_cast<u32>(System::ScaleTicksToOverclock(static_cast<TickCount>(cs.horizontal_active_end)));
   cs.horizontal_total = static_cast<u32>(System::ScaleTicksToOverclock(static_cast<TickCount>(cs.horizontal_total)));
 .
-1206d
-1205a
+1229d
+1228a
   else if (!s_locals.GPUSTAT.pal_mode && ForcesPALTiming(force_timing))
 .
-1188d
-1187a
+1211d
+1210a
   if (s_locals.GPUSTAT.pal_mode && ForcesNTSCTiming(force_timing))
 .
-1184d
-1183a
+1207d
+1206a
     (std::min<u32>(cs.regs.X2.GetValue(), cs.horizontal_total) / cs.dot_clock_divider) * cs.dot_clock_divider;
 .
-1182d
-1181a
+1205d
+1204a
     (std::min<u32>(cs.regs.X1.GetValue(), cs.horizontal_total) / cs.dot_clock_divider) * cs.dot_clock_divider;
 .
-1172a
+1195a
   // The video clock is the console's, regardless of which timing is being forced; only the x2
   // modes change it. 709379/715909 CRTC ticks per 451584 system ticks == 53203425/53693175Hz.
   const ForceVideoTimingMode force_timing = g_settings.gpu_force_video_timing;
@@ -3087,31 +3147,31 @@ u16 GPU::GetDisplayAddressStartX()
     (s_locals.console_is_pal ? 709379u : 715909u) * GetCRTCClockMultiplier(force_timing);
 
 .
-1028d
-1027a
+1043d
+1042a
   const TickCount ticks_per_frame =
     static_cast<TickCount>(cs.horizontal_total) * static_cast<TickCount>(cs.vertical_total);
 .
-997d
-996a
+1011d
+1010a
   mul *= u64(s_locals.crtc_ticks_numerator);
 .
-988,991d
-987a
+1002,1005d
+1001a
   const u64 den = u64(s_locals.crtc_ticks_numerator);
   return static_cast<TickCount>((u64(gpu_ticks) * u64(451584) + u64(fractional_ticks) + (den - 1)) / den);
 .
-982d
-981a
+996d
+995a
   // 451584 system ticks == MASTER_CLOCK / 75, so the video clock is the numerator times 75:
   // 53693175Hz for NTSC, 53203425Hz for PAL, doubled in the x2 force-timing modes.
   return static_cast<TickCount>(s_locals.crtc_ticks_numerator * 75u);
 .
-633a
+647a
   }
 .
-628a
-  if (sw.GetVersion() < 88) [[unlikely]]
+642a
+  if (sw.GetVersion() < 93) [[unlikely]]
   {
     // Horizontal CRTC fields were u16, sized for the old 1000% overclock cap.
     u16 horizontal_total_16 = Truncate16(s_locals.crtc_state.horizontal_total);
@@ -3132,26 +3192,26 @@ u16 GPU::GetDisplayAddressStartX()
   else
   {
 .
-440a
+445a
     // Retire the ticks accrued under the old video clock before changing it, otherwise the x2
     // modes would convert up to a frame's worth of pending system ticks at the wrong rate.
     if (s_locals.crtc_tick_event.IsActive())
       SynchronizeCRTC();
 
 .
-323a
+329a
 
   // CRTC ticks elapsed per 451584 system ticks, i.e. the video clock divided by 75. Derived in
   // UpdateCRTCConfig() from the console's region and the force-timing clock multiplier.
   u32 crtc_ticks_numerator = 715909;
 .
-294,295d
-293a
+297,298d
+296a
   u32 horizontal_active_start;
   u32 horizontal_active_end;
 .
-289,290d
-288a
+292,293d
+291a
   // Horizontal fields are in overclock-scaled dots: at the 2000% cap they reach 3413*20 = 68260,
   // so they must stay wider than u16. Vertical fields count lines and are never scaled.
   u32 horizontal_display_start;
@@ -3200,7 +3260,7 @@ wq
 PATCHEND
 # Modify: src/core/gpu.h
 ed -s 'src/core/gpu.h' <<'PATCHEND'
-97a
+100a
 #ifdef __LIBRETRO__
 bool IsDisplayAreaColorDepth24();
 
@@ -3214,26 +3274,26 @@ wq
 PATCHEND
 # Modify: src/core/gpu_backend.cpp
 ed -s 'src/core/gpu_backend.cpp' <<'PATCHEND'
-349s/^/  /
-352s/^/  /
-359,361s/^/  /
-370,371s/^  //
-600a
+372s/^/  /
+375s/^/  /
+382,384s/^/  /
+393,394s/^  //
+628a
 #endif
 .
-586a
+612a
 #ifdef __LIBRETRO__
     ReleaseQueuedFrame();
 #else
 .
-377d
-376a
+400d
+399a
     result = states.size();
 .
-372a
+395a
         return;
 .
-371a
+394a
 
         // Free anything that was allocated.
         for (size_t j = 0; j <= i; j++)
@@ -3241,88 +3301,88 @@ ed -s 'src/core/gpu_backend.cpp' <<'PATCHEND'
           states[j].state_data.deallocate();
           states[j].vram_texture.reset();
 .
-369d
-368a
+392d
+391a
           }
           backend->RestoreDeviceContext();
           result = i;
 .
-367d
-366a
+390d
+389a
             states[j].gpu_state_data.deallocate();
             states[j].gpu_state_size = 0;
 .
-364,365d
-363a
+387,388d
+386a
           for (size_t j = i; j < states.size(); j++)
 .
-362d
-361a
+385d
+384a
           if (backend->AllocateMemorySaveState(states[i], error))
             continue;
         }
 
         if (allow_partial && i > 0)
 .
-358d
-357a
+381d
+380a
         if (g_gpu_device)
         {
 .
-351a
+374a
     if (g_gpu_device)
 .
-349a
+372a
       else
         states[i].vram_texture.reset();
     }
 .
-348a
+371a
     {
       if (g_gpu_device)
 .
-341,342d
-340a
+364,365d
+363a
   size_t result = 0;
   VideoThread::RunOnThreadAndSync([states, error, allow_partial, &result]() {
 .
-339d
-338a
+362d
+361a
 size_t GPUBackend::AllocateMemorySaveStates(std::span<System::MemorySaveState> states, Error* error,
                                             bool allow_partial)
 .
-127a
+150a
 #endif
 .
-124a
+147a
 #ifndef __LIBRETRO__
 .
 wq
 PATCHEND
 # Modify: src/core/gpu_backend.h
 ed -s 'src/core/gpu_backend.h' <<'PATCHEND'
-188a
+197a
 #endif
 .
-186a
+195a
 #ifdef __LIBRETRO__
 inline void FrameDoneOnVideoThread(GPUBackend*, u32) {}
 #else
 .
-97a
+101a
 
   static u32 GetDrawnPrimitiveCount() { return s_counters.num_primitives; }
 .
-78a
+81a
 #endif
 .
-77a
+80a
 #ifdef __LIBRETRO__
   virtual void UpdatePostProcessingSettings(bool force_reload) {}
 #else
 .
-69d
-68a
+72d
+71a
   static size_t AllocateMemorySaveStates(std::span<System::MemorySaveState> states, Error* error,
                                          bool allow_partial = false);
 .
@@ -3330,123 +3390,125 @@ wq
 PATCHEND
 # Modify: src/core/gpu_hw.cpp
 ed -s 'src/core/gpu_hw.cpp' <<'PATCHEND'
-4741a
+4954a
 #endif
 .
-4718a
+4931a
 #ifndef __LIBRETRO__
 .
-4715a
+4928a
 #endif
 .
-4702a
+4915a
 #ifndef __LIBRETRO__
 .
-4506a
+4750a
+#endif
+.
+4743a
+#ifndef __LIBRETRO__
+.
+4711a
   }
 .
-4505a
+4710a
   {
 .
-4495a
+4700a
       }
 .
-4494a
+4699a
       {
 .
-4489a
+4694a
         }
 .
-4488a
+4693a
         {
 .
-4482a
+4687a
 #endif
 .
-4468a
+4673a
 #ifndef __LIBRETRO__
 .
-4459d
-4453a
-#endif
-
-.
-4451a
-#ifdef __LIBRETRO__
-    const ExtractUniforms uniforms = {reinterpret_start_x, scaled_vram_offset_y, skip_x,
-                                      static_cast<u32>(line_skip ? 2 : 1)};
-#else
-.
-4450a
+4664d
+4647a
 #endif
 .
-4448a
+4645a
 #ifdef __LIBRETRO__
-      u32 skip_x;
-      u32 line_skip;
+      const ExtractUniforms uniforms = {reinterpret_start_x, scaled_vram_offset_y, skip_x,
+                                        static_cast<u32>(line_skip ? 2 : 1)};
 #else
 .
-4436d
-4413a
+4644a
 #endif
 .
-4409a
+4642a
 #ifdef __LIBRETRO__
-    GPUTexture* depth_source = nullptr;
+        u32 skip_x;
+        u32 line_skip;
 #else
 .
-4379a
+4596a
+#endif
+.
+4586a
+#ifndef __LIBRETRO__
+.
+4551a
 #if defined(__LIBRETRO__) && !defined(__APPLE__)
     if (!m_vram_dirty_draw_rect.eq(INVALID_RECT) || !m_vram_dirty_write_rect.eq(INVALID_RECT))
       UpdateVRAMReadTexture(!m_vram_dirty_draw_rect.eq(INVALID_RECT), !m_vram_dirty_write_rect.eq(INVALID_RECT));
 #endif
 
 .
-4378a
+4550a
 #endif
 .
-4377a
+4549a
 #ifdef __LIBRETRO__
            true)
 #else
 .
-4372d
-4366d
-4365a
+4544d
+4538d
+4537a
     VideoPresenter::SetDisplayDisabled();
 .
-4260a
+4425a
 #ifdef __LIBRETRO__
   BindVRAMRenderTarget();
   g_gpu_device->SetViewport(m_vram_texture->GetRect());
 #endif
 
 .
-3962a
+4117a
 
 #ifdef __LIBRETRO__
     BindVRAMRenderTarget();
     g_gpu_device->SetViewport(m_vram_texture->GetRect());
 #endif
 .
-3829a
+3971a
 #ifdef __LIBRETRO__
   BindVRAMRenderTarget();
   g_gpu_device->SetViewport(m_vram_texture->GetRect());
 #endif
 
 .
-3671a
+3804a
 #ifdef __LIBRETRO__
   BindVRAMRenderTarget();
   g_gpu_device->SetViewport(m_vram_texture->GetRect());
 #endif
 
 .
-2462a
+2576a
 #endif
 .
-2456a
+2570a
 #ifdef __LIBRETRO__
   if (texture_mode != static_cast<u8>(BatchTextureMode::Disabled))
   {
@@ -3455,26 +3517,24 @@ ed -s 'src/core/gpu_hw.cpp' <<'PATCHEND'
   }
 #else
 .
-2344a
+2469a
 #endif
 .
-2343a
-#ifdef __LIBRETRO__
-    if (false)
-#else
+2463a
+#ifndef __LIBRETRO__
 .
-1163,1166d
-1162a
+1175,1182d
+1174a
     VERBOSE_LOG("Compiling shaders: {} of {} pipelines", m_progress, m_total);
 .
-1148d
-1147a
+1160d
+1159a
   Error::SetStringView(error, "Startup was cancelled.");
 .
-339a
+342a
 #endif
 .
-338a
+341a
 #ifndef __LIBRETRO__
 .
 39a
@@ -3494,16 +3554,16 @@ wq
 PATCHEND
 # Modify: src/core/gpu_hw.h
 ed -s 'src/core/gpu_hw.h' <<'PATCHEND'
-376a
+378a
 #endif
 .
-375a
+377a
 #ifndef __LIBRETRO__
 .
-274a
+275a
 #endif
 .
-273a
+274a
 #ifndef __LIBRETRO__
 .
 20a
@@ -3516,12 +3576,12 @@ wq
 PATCHEND
 # Modify: src/core/gpu_hw_shadergen.cpp
 ed -s 'src/core/gpu_hw_shadergen.cpp' <<'PATCHEND'
-3837d
-3836a
+3919d
+3918a
   #if API_OPENGL || API_OPENGL_ES || API_VULKAN || API_DEKO3D
 .
-3329,3331d
-3328a
+3335,3337d
+3334a
 )";
 #ifdef __LIBRETRO__
   ss << "  uint2 icoords = uint2(uint(v_pos.x) + u_skip_x, uint(v_pos.y) * u_line_skip);\n";
@@ -3531,20 +3591,20 @@ ed -s 'src/core/gpu_hw_shadergen.cpp' <<'PATCHEND'
 #endif
   ss << R"(  int2 wrapped_coords = int2((icoords + u_vram_offset) % VRAM_SIZE);
 .
-3271a
+3277a
 #endif
 .
-3270a
+3276a
 #ifdef __LIBRETRO__
   DeclareUniformBuffer(ss, {"uint2 u_vram_offset", "uint u_skip_x", "uint u_line_skip"}, true);
 #else
 .
-199d
-198a
+205d
+204a
 #if API_OPENGL || API_OPENGL_ES || API_VULKAN || API_DEKO3D
 .
-111d
-110a
+115d
+114a
   #if API_OPENGL || API_OPENGL_ES || API_VULKAN || API_DEKO3D
 .
 wq
@@ -3562,17 +3622,17 @@ wq
 PATCHEND
 # Modify: src/core/gpu_sw.cpp
 ed -s 'src/core/gpu_sw.cpp' <<'PATCHEND'
-399d
-398a
+418d
+417a
       VideoPresenter::SetDisplayDisabled();
 .
-392a
+411a
 #ifdef __LIBRETRO__
   return;
 #endif
 .
-339d
-338a
+357d
+356a
         const u8 shift = static_cast<u8>((skip_x + col) & 1u) * 8;
 .
 52a
@@ -3588,36 +3648,36 @@ wq
 PATCHEND
 # Modify: src/core/gte.cpp
 ed -s 'src/core/gte.cpp' <<'PATCHEND'
-1792a
+1901a
 #endif
 .
-1659a
+1768a
 #ifdef __LIBRETRO__
   return;
 #else
 .
-842,853d
-746,757d
-313a
+889,900d
+781,792d
+344a
   s_config.aspect_ratio = GTEAspectRatio::Custom;
 
   DEV_COLOR_LOG(StrongOrange, "GTE aspect ratio correction set to {}:{}", aspect.numerator, aspect.denominator);
 .
-311d
-308d
-300,304d
-299a
+342d
+339d
+331,335d
+330a
   // (4/3) / (num/denom) = (4*denom) / (3*num), reduced by gcd
 .
-287,295d
-286a
+318,326d
+317a
     s_config.aspect_ratio = GTEAspectRatio::None;
 .
-277,285d
-276a
+308,316d
+307a
   if (aspect == DisplayAspectRatio::Auto() || aspect == DisplayAspectRatio{4, 3})
 .
-52,54d
+53,55d
 19a
 #endif
 .
@@ -3628,7 +3688,7 @@ wq
 PATCHEND
 # Modify: src/core/guncon.cpp
 ed -s 'src/core/guncon.cpp' <<'PATCHEND'
-182a
+186a
 void GunCon::SetNormalizedPosition(float norm_x, float norm_y, bool offscreen)
 {
   m_shoot_offscreen = offscreen;
@@ -3648,10 +3708,10 @@ wq
 PATCHEND
 # Modify: src/core/host.h
 ed -s 'src/core/host.h' <<'PATCHEND'
-72a
+55a
 #endif
 .
-55a
+38a
 #ifdef __LIBRETRO__
 inline void OpenURL(std::string_view) {}
 inline std::string GetClipboardText() { return {}; }
@@ -3661,7 +3721,7 @@ inline const char* GetLanguageName(std::string_view) { return ""; }
 inline bool ChangeLanguage(const char*) { return false; }
 #else
 .
-22a
+20a
 
 inline void AddOSDMessage(OSDMessageType, std::string) {}
 inline void AddKeyedOSDMessage(OSDMessageType, std::string, std::string) {}
@@ -3670,8 +3730,14 @@ inline void AddIconOSDMessage(OSDMessageType, std::string, const char*, std::str
 inline void AddIconOSDMessage(OSDMessageType, std::string, std::string, std::string, std::string) {}
 inline void RemoveKeyedOSDMessage(std::string) {}
 inline void ClearOSDMessages() {}
+
+#ifdef __LIBRETRO__
+std::optional<DynamicHeapArray<u8>> ReadResourceFile(std::string_view filename, Error* error);
+
+std::optional<std::time_t> GetResourceFileTimestamp(std::string_view filename);
+#endif
 .
-21a
+19a
 enum class OSDMessageType : u8
 {
   Error,
@@ -3684,14 +3750,23 @@ enum class OSDMessageType : u8
 };
 
 .
-11a
+9a
 #include <string>
+.
+7a
+#ifdef __LIBRETRO__
+#include "common/heap_array.h"
+
+#include <ctime>
+#include <optional>
+#endif
+
 .
 wq
 PATCHEND
 # Modify: src/core/imgui_overlays.h
 ed -s 'src/core/imgui_overlays.h' <<'PATCHEND'
-50a
+51a
 #endif // !__LIBRETRO__
 .
 4a
@@ -3715,6 +3790,7 @@ class GPUBackend;
 namespace ImGuiManager {
 inline void RenderTextOverlays(const GPUBackend*) {}
 inline u8 LoadDebugWindowVisibility(const SettingsInterface&) { return 0; }
+inline void SaveDebugWindowVisibility(SettingsInterface&, u8) {}
 inline bool IsSPUDebugWindowVisible(u8) { return false; }
 inline void RenderDebugWindows() {}
 inline void DestroyAllDebugWindows() {}
@@ -3768,7 +3844,7 @@ void Justifier::SetNormalizedPosition(float norm_x, float norm_y, bool offscreen
   }
 .
 65a
-  if (sw.GetVersion() < 88) [[unlikely]]
+  if (sw.GetVersion() < 93) [[unlikely]]
   {
     // m_irq_tick was u16, sized for the old 1000% overclock cap.
     u16 irq_tick_16 = Truncate16(irq_tick);
@@ -3888,11 +3964,11 @@ wq
 PATCHEND
 # Modify: src/core/mdec.cpp
 ed -s 'src/core/mdec.cpp' <<'PATCHEND'
-1197a
+1291a
 
 #endif
 .
-1168a
+1258a
 #ifdef __LIBRETRO__
   return;
 #else
@@ -3948,12 +4024,12 @@ wq
 PATCHEND
 # Modify: src/core/performance_counters.cpp
 ed -s 'src/core/performance_counters.cpp' <<'PATCHEND'
-258s/^/  /
-257a
+261s/^/  /
+260a
   if (g_gpu_device)
 .
-237d
-236a
+240d
+239a
   if (g_gpu_device && g_gpu_device->IsGPUTimingEnabled())
 .
 wq
@@ -3997,54 +4073,54 @@ inline bool Load(const std::string&, Error*) { return false; }
 PATCHEND
 # Modify: src/core/save_state_version.h
 ed -s 'src/core/save_state_version.h' <<'PATCHEND'
-9s/7/8/
+9s/2/3/2
 wq
 PATCHEND
 # Modify: src/core/settings.cpp
 ed -s 'src/core/settings.cpp' <<'PATCHEND'
-2979a
+3113a
 #endif
 .
-2958a
+3092a
 #ifdef __LIBRETRO__
   EnsureFolderExists(DataRoot); // system_dir/goosestation/ — parent for Cache
   EnsureFolderExists(Cache);    // compiled shader/texture cache
 #else
 .
-2212a
+2300a
   TRANSLATE_DISAMBIG_NOOP("Settings", "Auto-Detect x2 (100/120 Hz)", "ForceVideoTiming"),
   TRANSLATE_DISAMBIG_NOOP("Settings", "NTSC x2 (120 Hz)", "ForceVideoTiming"),
   TRANSLATE_DISAMBIG_NOOP("Settings", "PAL x2 (100 Hz)", "ForceVideoTiming"),
 .
-2204,2206d
-2203a
+2292,2294d
+2291a
   "Disabled", "NTSC", "PAL", "Autox2", "NTSCx2", "PALx2",
 .
-1686a
+1774a
 #endif
 
 #ifdef __SWITCH__
     case RenderAPI::Deko3D:
       return GPURenderer::HardwareDeko3D;
 .
-1653a
+1741a
 #ifdef __SWITCH__
     case GPURenderer::HardwareDeko3D:
       return RenderAPI::Deko3D;
 #endif
 .
-1602a
+1690a
 #endif
 #ifdef __SWITCH__
   TRANSLATE_DISAMBIG_NOOP("Settings", "Deko3D", "GPURenderer"),
 .
-1586a
+1674a
 #ifdef __SWITCH__
   "Deko3D",
 #endif
 .
-151,155d
-150a
+154,158d
+153a
 const MediaCaptureBackend Settings::DEFAULT_MEDIA_CAPTURE_BACKEND = MediaCaptureBackend::MaxCount;
 .
 wq
@@ -5381,11 +5457,11 @@ inline void StopGateSound() {}
 PATCHEND
 # Modify: src/core/spu.cpp
 ed -s 'src/core/spu.cpp' <<'PATCHEND'
-2934a
+3167a
 
 #endif
 .
-2631a
+2864a
 #ifdef __LIBRETRO__
   return;
 #else
@@ -5401,35 +5477,35 @@ wq
 PATCHEND
 # Modify: src/core/system.cpp
 ed -s 'src/core/system.cpp' <<'PATCHEND'
-6243,6260d
-6242a
+6379,6396d
+6378a
 
   if (gte_ar == DisplayAspectRatio::Auto())
     gte_ar = DisplayAspectRatio{16, 9};
   // else: explicit AR passed through → GTE correction for that ratio
 .
-6240,6241d
-6239a
+6376,6377d
+6375a
     GTE::SetAspectRatio(DisplayAspectRatio::Auto());
     return;
 .
-6236,6238d
-6235a
+6372,6374d
+6371a
 
   // No GTE correction without widescreen hack, for PAR 1:1, or for Stretch
   // (Stretch is delegated to the frontend's video settings in the libretro build).
   if (!g_settings.gpu_widescreen_hack || gte_ar == DisplayAspectRatio::PAR1_1() ||
       gte_ar == DisplayAspectRatio::Stretch())
 .
-6026,6028d
-6025a
+6161,6163d
+6160a
         ret = get_filename_card_path();
 .
-6010,6012d
-6009a
+6145,6147d
+6144a
         ret = get_filename_card_path();
 .
-6003a
+6138a
   // Per-game key missing (gamedb miss): use the game filename, not the shared card.
   const auto get_filename_card_path = [slot, &message_key]() -> std::string {
     const std::string_view file_title(Path::GetFileTitle(s_state.running_game_path));
@@ -5445,67 +5521,67 @@ ed -s 'src/core/system.cpp' <<'PATCHEND'
   };
 
 .
+5926a
+#endif
+.
+5925a
+#endif
+.
+5906a
+#ifndef __LIBRETRO__
+.
+5902a
+#endif
+.
+5885a
+#ifndef __LIBRETRO__
+.
+5881a
+#endif
+.
+5827a
+#ifdef __LIBRETRO__
+  return false;
+#else
+.
+5823a
+#endif
+.
 5791a
-#endif
-.
-5790a
-#endif
-.
-5771a
-#ifndef __LIBRETRO__
-.
-5767a
-#endif
-.
-5750a
-#ifndef __LIBRETRO__
-.
-5746a
-#endif
-.
-5694a
 #ifdef __LIBRETRO__
   return false;
 #else
 .
-5690a
-#endif
-.
-5658a
-#ifdef __LIBRETRO__
-  return false;
-#else
-.
-5644a
+5777a
 #ifndef __LIBRETRO__
 .
-5602a
+5735a
 #endif
 .
-5583a
+5715a
 #ifndef __LIBRETRO__
 .
-5582a
+5714a
 #endif
 .
-5505a
+5636a
 #ifndef __LIBRETRO__
 .
-5488a
+5619a
 bool System::IsMemoryCardFastForwarding()
 {
   return (s_state.memory_card_fast_forward_frames > 0);
 }
 
 .
-4676a
+4806a
 
       // The runahead bridge's snapshot textures are sized to the VRAM render target; a resolution,
       // MSAA, or other framebuffer-affecting change invalidates them. Drop them so the libretro
       // bridge re-allocates at the new geometry on its next save (avoids a size-mismatch on load).
       FreeRunaheadBridge();
 .
-4355a
+4484a
 }
 
 std::string System::GetMediaSubImagePath(u32 index)
@@ -5516,7 +5592,7 @@ std::string System::GetMediaSubImagePath(u32 index)
 
   return cdi->GetSubImagePath(index);
 .
-4122a
+4251a
 void System::EjectDisc()
 {
   ClearMemorySaveStates(true, true);
@@ -5524,7 +5600,7 @@ void System::EjectDisc()
 }
 
 .
-3459a
+3576a
 bool System::LoadStateDataFromBuffer(std::span<const u8> data, u32 version, Error* error, bool update_display)
 {
   if (IsShutdown()) [[unlikely]]
@@ -5554,7 +5630,7 @@ bool System::LoadStateDataFromBuffer(std::span<const u8> data, u32 version, Erro
 }
 
 .
-2690a
+2807a
 }
 
 // Dedicated, random-access memory-state ring for the libretro single-instance runahead bridge.
@@ -5657,15 +5733,15 @@ void System::FreeRunaheadBridge()
   s_runahead_bridge_states.clear();
   s_runahead_bridge_state_size = 0;
 .
-2607d
-2606a
+2724d
+2723a
   if (GPUBackend::AllocateMemorySaveStates(s_state.memory_save_states, &error) != s_state.memory_save_states.size())
 .
-2402a
+2519a
   RecordInternalFrameTime();
 
 .
-2400a
+2517a
 void System::RecordInternalFrameTime()
 {
   const GlobalTicks now = GetGlobalTickCounter();
@@ -5691,21 +5767,21 @@ void System::RecordInternalFrameTime()
 }
 
 .
-2272d
-2271a
+2283d
+2282a
     ((is_duplicate_frame || (s_state.throttler_enabled && !s_state.optimal_frame_pacing &&
                              current_time > s_state.next_frame_time &&
 .
-2020a
+2030a
   FreeRunaheadBridge();
 .
-1922a
+1940a
 #endif
 .
-1919a
+1937a
 #ifndef __LIBRETRO__
 .
-1588a
+1603a
 
 #ifdef __LIBRETRO__
   // Only the state change is needed — the full pause/resume machinery is harmful per-frame.
@@ -5713,27 +5789,27 @@ void System::RecordInternalFrameTime()
 #endif
 
 .
-1478a
+1492a
 #endif
 .
-1475a
+1489a
 #ifdef __LIBRETRO__
   return nullptr;
 #else
 .
-1470a
+1484a
 #endif
 .
-1402a
+1416a
 #ifdef __LIBRETRO__
   sif->ClearContentsAndDirty(true);
   return false;
 #else
 .
-1020a
+1033a
   FreeRunaheadBridge();
 .
-519a
+532a
 }
 
 float System::GetInternalFPS()
@@ -5770,7 +5846,7 @@ float System::GetInternalFPS()
   return static_cast<float>((static_cast<double>(intervals) * static_cast<double>(s_state.ticks_per_second)) /
                             static_cast<double>(span));
 .
-232a
+240a
 
   // Emulated timestamp of the last INTERNAL_FPS_SAMPLES display-buffer flips, newest at
   // (internal_frame_tick_head - 1). See GetInternalFPS().
@@ -5778,17 +5854,17 @@ float System::GetInternalFPS()
   u32 internal_frame_tick_head = 0;
   u32 internal_frame_tick_count = 0;
 .
-224a
+232a
 
 /// Number of display-buffer flips kept in the internal (PSX-side) frame rate window. 16 flips is
 /// ~0.27s of console time at 60Hz — steady enough to read, short enough to track rate changes.
 constexpr u32 INTERNAL_FPS_SAMPLES = 16;
 .
-223a
+231a
 static void RecordInternalFrameTime();
 
 .
-170a
+173a
 #ifdef __LIBRETRO__
 static bool StartMediaCapture(MediaCaptureMode mode, std::string path, u32 video_width, u32 video_height)
 {
@@ -5806,17 +5882,17 @@ wq
 PATCHEND
 # Modify: src/core/system.h
 ed -s 'src/core/system.h' <<'PATCHEND'
-481a
+483a
 u32 AllocateRunaheadBridgeSlots(u32 slots);
 bool SaveRunaheadBridgeSlot(u32 slot);
 bool LoadRunaheadBridgeSlot(u32 slot);
 void FreeRunaheadBridge();
 
 .
-455a
+457a
 #endif
 .
-443a
+445a
 #ifdef __LIBRETRO__
 inline std::string GetNewCapturePath(const std::string&, const std::string_view, CaptureFileNameFormat,
                                      std::string_view) { return {}; }
@@ -5863,11 +5939,11 @@ wq
 PATCHEND
 # Modify: src/core/timers.cpp
 ed -s 'src/core/timers.cpp' <<'PATCHEND'
-624a
+749a
 
 #endif
 .
-566a
+691a
 #ifdef __LIBRETRO__
   return;
 #else
@@ -5898,14 +5974,14 @@ wq
 PATCHEND
 # Modify: src/core/video_presenter.cpp
 ed -s 'src/core/video_presenter.cpp' <<'PATCHEND'
-1763s/^  //
-1802,1804s/^  //
-1806,1813s/^  //
-1815,1820d
-1805d
-1775,1801d
-1768d
-1767a
+1884s/^  //
+1923,1925s/^  //
+1927,1934s/^  //
+1936,1941d
+1926d
+1896,1922d
+1889d
+1888a
 }
 
 void VideoPresenter::ReloadPostProcessingSettings(bool display, bool internal, bool reload_shaders)
@@ -5913,38 +5989,37 @@ void VideoPresenter::ReloadPostProcessingSettings(bool display, bool internal, b
   if (!display)
     return;
 .
-1756,1762d
-1718,1753d
-1628a
+1877,1883d
+1839,1874d
+1739a
 #endif
 .
-1623,1625d
-1482a
+1572a
 #ifdef __LIBRETRO__
   return true;
 #else
 .
-1335,1336d
-1231d
-1230a
+1357,1358d
+1253d
+1252a
       GL_INS("Deinterlacing disabled/progressive, displaying field texture");
 .
-1229a
+1251a
     case DisplayDeinterlacingMode::Progressive:
 .
-1194a
+1216a
 #endif
 .
-1169a
+1191a
 #ifndef __LIBRETRO__
 .
-1031,1142d
-729,790d
-673,708d
-590d
-578d
-568d
-567a
+1053,1164d
+746,807d
+690,725d
+607d
+595d
+585d
+584a
 }
 
 void VideoPresenter::SetDisplayDisabled()
@@ -5952,100 +6027,100 @@ void VideoPresenter::SetDisplayDisabled()
   s_locals.display_texture = nullptr;
   s_locals.display_texture_rect = GSVector4i::zero();
 .
-516d
-515a
+533d
+532a
         }
         WARNING_LOG("VP: FastMAD pipeline created at {}", (void*)s_locals.deinterlace_pipeline.get());
 .
-514d
-513a
+531d
+530a
         if (!(s_locals.deinterlace_pipeline = g_gpu_device->CreatePipeline(plconfig, error))) {
           ERROR_LOG("VP: FastMAD pipeline create FAILED");
 .
-509d
-508a
+526d
+525a
         }
         WARNING_LOG("VP: FastMAD shader compiled, creating pipeline");
 .
-507d
-506a
+524d
+523a
         if (!fso) {
           ERROR_LOG("VP: FastMAD shader compile FAILED");
 .
-503a
+520a
         WARNING_LOG("VP: Adaptive deinterlace pipeline init: compiling FastMAD shader");
 .
-300a
+317a
     INFO_LOG("VP: passthrough vertex shader {}", vso ? "OK" : "FAILED");
 .
-298a
+315a
     INFO_LOG("VP: compiling passthrough vertex shader...");
 .
-279a
+296a
   WARNING_LOG("VP: CompileDisplayPipelines display={} deinterlace={} chroma_smoothing={} mode={}",
               display, deinterlace, chroma_smoothing, (int)g_gpu_settings.display_deinterlacing_mode);
 .
-239,240d
-216,217d
-215a
+256,257d
+233,234d
+232a
   s_locals.initialized = false;
 .
-209,210d
-208a
+226,227d
+225a
   s_locals.initialized = true;
   INFO_LOG("VP: Initialize done");
 .
-207a
+224a
   INFO_LOG("VP: CompileDisplayPipelines done");
 .
-204a
+221a
     ERROR_LOG("VP: CompileDisplayPipelines failed: {}", error->GetDescription());
 .
-202a
+219a
   INFO_LOG("VP: CompileDisplayPipelines...");
 .
-201a
+218a
   INFO_LOG("VP: LoadOverlaySettings done");
 .
-199a
+216a
   INFO_LOG("VP: LoadOverlaySettings...");
 .
-189d
-188a
+206d
+205a
   return s_locals.initialized;
 .
-175,179d
-171a
+192,196d
+188a
 bool VideoPresenter::HasDisplayTexture()
 {
   return s_locals.display_texture != nullptr;
 }
 
 .
-166a
+183a
 const GSVector4i& VideoPresenter::GetVideoActiveRect()
 {
   return s_locals.video_active_rect;
 }
 
 .
-151d
-113d
-102a
+168d
+130d
+111a
   bool initialized = false;
 .
-74,75d
-63,68d
+80,81d
+69,74d
 12d
 7,8d
 wq
 PATCHEND
 # Modify: src/core/video_presenter.h
 ed -s 'src/core/video_presenter.h' <<'PATCHEND'
-103a
+111a
 #endif
 .
-101a
+109a
 #ifdef __LIBRETRO__
 inline void FrameDoneOnVideoThread(u32) {}
 #else
@@ -6071,13 +6146,13 @@ PATCHEND
 # Modify: src/core/video_thread.cpp
 ed -s 'src/core/video_thread.cpp' <<'PATCHEND'
 295,297s/^/  /
-1168,1169s/^/  /
-1171,1177s/^/  /
-1182s/^  //
-1551,1555d
-1327,1328d
-1179,1181d
-1177a
+1182,1183s/^/  /
+1185,1191s/^/  /
+1196s/^  //
+1565,1569d
+1341,1342d
+1193,1195d
+1191a
     }
     else
     {
@@ -6089,20 +6164,20 @@ ed -s 'src/core/video_thread.cpp' <<'PATCHEND'
       }
     }
 .
-1167a
+1181a
     if (g_gpu_device)
     {
 .
-1158,1165d
-1088d
-1087a
+1172,1179d
+1100d
+1099a
   if (g_gpu_device && g_gpu_device->HasMainSwapChain())
 .
-1068,1070d
-1046a
+1080,1082d
+1058a
   } // end non-libretro-sw path
 .
-962a
+969a
 #ifdef __LIBRETRO__
   if (cmd->renderer.has_value() && cmd->renderer.value() == GPURenderer::Software)
   {
@@ -6127,24 +6202,24 @@ ed -s 'src/core/video_thread.cpp' <<'PATCHEND'
 #endif
   {
 .
-874,875d
-828,837d
-800a
+881,882d
+835,844d
+807a
 #endif
 .
-790a
+797a
 #ifndef __LIBRETRO__
 .
-789a
+796a
 #endif
 .
-770a
+777a
 #ifndef __LIBRETRO__
 .
-659a
+666a
 #endif
 .
-631a
+638a
 #ifndef __LIBRETRO__
 .
 297a
@@ -6161,7 +6236,6 @@ ed -s 'src/core/video_thread.cpp' <<'PATCHEND'
 #ifndef __LIBRETRO__
 .
 24d
-22d
 11d
 6d
 wq
@@ -9014,6 +9088,8 @@ static retro_hw_render_callback s_hw_render_callback = {};
 static bool s_hw_context_valid = false;
 static bool s_deferred_boot_pending = false;
 static std::string s_deferred_boot_path;
+static std::string s_boot_exe_override;
+static constexpr unsigned EXE_DISC_SUBSYSTEM_ID = 1;
 
 static int s_analog_toggle_combo = 0;
 static bool s_analog_combo_active[NUM_CONTROLLER_AND_CARD_PORTS] = {};
@@ -9247,6 +9323,7 @@ static bool PerformDeferredBoot()
 
   SystemBootParameters params;
   params.path = LibretroHost::s_deferred_boot_path;
+  params.override_exe = LibretroHost::s_boot_exe_override;
   params.media_playlist_index = LibretroHost::s_disk_control.image_index;
 
   Error error;
@@ -9475,16 +9552,7 @@ static const EmbeddedResource* FindEmbeddedResource(std::string_view filename)
   return nullptr;
 }
 
-bool Host::ResourceFileExists(std::string_view filename, bool allow_override)
-{
-  if (FindEmbeddedResource(filename))
-    return true;
-
-  const std::string path(Path::Combine(EmuFolders::Resources, filename));
-  return FileSystem::FileExists(path.c_str());
-}
-
-std::optional<DynamicHeapArray<u8>> Host::ReadResourceFile(std::string_view filename, bool allow_override, Error* error)
+std::optional<DynamicHeapArray<u8>> Host::ReadResourceFile(std::string_view filename, Error* error)
 {
   if (const EmbeddedResource* res = FindEmbeddedResource(filename))
   {
@@ -9496,21 +9564,7 @@ std::optional<DynamicHeapArray<u8>> Host::ReadResourceFile(std::string_view file
   return FileSystem::ReadBinaryFile(path.c_str(), error);
 }
 
-std::optional<std::string> Host::ReadResourceFileToString(std::string_view filename, bool allow_override, Error* error)
-{
-  if (FindEmbeddedResource(filename))
-  {
-    std::optional<DynamicHeapArray<u8>> data = ReadResourceFile(filename, allow_override, error);
-    if (!data.has_value())
-      return std::nullopt;
-    return std::string(reinterpret_cast<const char*>(data->data()), data->size());
-  }
-
-  const std::string path(Path::Combine(EmuFolders::Resources, filename));
-  return FileSystem::ReadFileToString(path.c_str(), error);
-}
-
-std::optional<std::time_t> Host::GetResourceFileTimestamp(std::string_view filename, bool allow_override)
+std::optional<std::time_t> Host::GetResourceFileTimestamp(std::string_view filename)
 {
   if (const EmbeddedResource* res = FindEmbeddedResource(filename))
     return static_cast<std::time_t>(*res->hash);
@@ -9688,7 +9742,7 @@ void Host::OnSettingsReloaded()
   }
 }
 
-void Host::SetDefaultSettings(SettingsInterface& si)
+void Host::SetDefaultSettings(SettingsInterface& si, bool ignore_user_prefs)
 {
   si.SetStringValue("GPU", "Renderer", Settings::GetRendererName(GPURenderer::Software));
   si.SetBoolValue("GPU", "UseThread", false);
@@ -9710,8 +9764,20 @@ void Host::OnSystemStarting()
 {
 }
 
-void Host::OnSystemStarted()
+static void NotifyCompatibilitySettings();
+static void OnRunningGameChanged(const std::string& game_serial, const std::string& game_name)
 {
+  LibretroLog(RETRO_LOG_INFO, "[GooseStation] Game: %s (%s)\n", game_name.c_str(), game_serial.c_str());
+  SkipEngine::OnGameChanged(game_serial, game_name);
+  SkipTrainer::OnGameChanged(game_serial); // also persists the previous game's candidates
+  LibretroHost::PushCoreOptions();         // rebuild the menu with this game's per-rule skip toggles
+  NotifyCompatibilitySettings();
+}
+
+void Host::OnSystemStarted(const std::string& disc_path, const std::string& game_serial, const std::string& game_name,
+                           GameHash game_hash)
+{
+  OnRunningGameChanged(game_serial, game_name);
 }
 
 void Host::OnSystemStopping()
@@ -9723,6 +9789,7 @@ void Host::OnSystemStopping()
 
 void Host::OnSystemDestroyed()
 {
+  OnRunningGameChanged({}, {});
 }
 
 void Host::OnSystemPaused()
@@ -9761,29 +9828,29 @@ static void NotifyCompatibilitySettings()
     }
   }
 
-  if (entry->dma_max_slice_ticks.has_value() || entry->dma_halt_ticks.has_value())
+  if (entry->dma_max_slice_ticks.has_value(entry->override_mask) || entry->dma_halt_ticks.has_value(entry->override_mask))
   {
     if (!lines.empty())
       lines += '\n';
     lines += "DMA timing adjustment";
   }
 
-  if (entry->display_active_start_offset.has_value() || entry->display_active_end_offset.has_value() ||
-      entry->display_line_start_offset.has_value() || entry->display_line_end_offset.has_value())
+  if (entry->display_active_start_offset.has_value(entry->override_mask) || entry->display_active_end_offset.has_value(entry->override_mask) ||
+      entry->display_line_start_offset.has_value(entry->override_mask) || entry->display_line_end_offset.has_value(entry->override_mask))
   {
     if (!lines.empty())
       lines += '\n';
     lines += "Display offset adjustment";
   }
 
-  if (entry->gpu_pgxp_tolerance.has_value() || entry->gpu_pgxp_depth_threshold.has_value())
+  if (entry->gpu_pgxp_tolerance.has_value(entry->override_mask) || entry->gpu_pgxp_depth_threshold.has_value(entry->override_mask))
   {
     if (!lines.empty())
       lines += '\n';
     lines += "PGXP tolerance adjustment";
   }
 
-  if (entry->cpu_overclock.has_value())
+  if (entry->cpu_overclock.has_value(entry->override_mask))
   {
     if (!lines.empty())
       lines += '\n';
@@ -9821,11 +9888,7 @@ static void NotifyCompatibilitySettings()
 void Host::OnSystemGameChanged(const std::string& disc_path, const std::string& game_serial,
                                const std::string& game_name, GameHash hash)
 {
-  LibretroLog(RETRO_LOG_INFO, "[GooseStation] Game: %s (%s)\n", game_name.c_str(), game_serial.c_str());
-  SkipEngine::OnGameChanged(game_serial, game_name);
-  SkipTrainer::OnGameChanged(game_serial);
-  LibretroHost::PushCoreOptions(); // rebuild the menu with this game's per-rule skip toggles
-  NotifyCompatibilitySettings();
+  OnRunningGameChanged(game_serial, game_name);
 }
 
 void Host::OnSystemUndoStateAvailabilityChanged(bool available, u64 timestamp)
@@ -12858,6 +12921,16 @@ RETRO_API void retro_set_environment(retro_environment_t cb)
   bool support_no_game = true;
   cb(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, &support_no_game);
 
+  static const retro_subsystem_rom_info exe_disc_roms[] = {
+    {"Disc Image", "cue|bin|img|mdf|chd|pbp|iso|m3u", true, true, true, nullptr, 0},
+    {"Boot Executable", "exe|psexe|ps-exe|psx|cpe|elf", true, true, true, nullptr, 0},
+  };
+  static retro_subsystem_info subsystems[] = {
+    {"PlayStation Disc with Boot Executable", "exedisc", exe_disc_roms, 2, LibretroHost::EXE_DISC_SUBSYSTEM_ID},
+    {},
+  };
+  cb(RETRO_ENVIRONMENT_SET_SUBSYSTEM_INFO, subsystems);
+
   retro_log_callback log_cb;
   if (cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log_cb))
     s_log_callback = log_cb.log;
@@ -15152,10 +15225,12 @@ RETRO_API void retro_run(void)
   LibretroHost::PushAudioSamples(audio_enabled);
 }
 
-RETRO_API bool retro_load_game(const struct retro_game_info* game)
+static bool LoadGame(const struct retro_game_info* game, const char* exe_override)
 {
   if (!LibretroHost::s_core_initialized)
     return false;
+
+  LibretroHost::s_boot_exe_override = exe_override ? exe_override : "";
 
   bool supports_achievements = true;
   s_environment_callback(RETRO_ENVIRONMENT_SET_SUPPORT_ACHIEVEMENTS, &supports_achievements);
@@ -15265,6 +15340,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info* game)
   SystemBootParameters params;
   if (game_path)
     params.path = game_path;
+  params.override_exe = LibretroHost::s_boot_exe_override;
   params.media_playlist_index = LibretroHost::s_disk_control.image_index;
 
   Error error;
@@ -15330,9 +15406,26 @@ RETRO_API bool retro_load_game(const struct retro_game_info* game)
   return true;
 }
 
+RETRO_API bool retro_load_game(const struct retro_game_info* game)
+{
+  return LoadGame(game, nullptr);
+}
+
 RETRO_API bool retro_load_game_special(unsigned game_type, const struct retro_game_info* info, size_t num_info)
 {
-  return false;
+  if (game_type != LibretroHost::EXE_DISC_SUBSYSTEM_ID || !info || num_info != 2 ||
+      !info[0].path || !info[0].path[0] || !info[1].path || !info[1].path[0])
+  {
+    LibretroLog(RETRO_LOG_ERROR, "[GooseStation] exedisc requires a disc image and a boot executable, in that order\n");
+    return false;
+  }
+  if (!System::IsDiscPath(info[0].path) || !System::IsExePath(info[1].path))
+  {
+    LibretroLog(RETRO_LOG_ERROR, "[GooseStation] exedisc received an unsupported disc or executable extension\n");
+    return false;
+  }
+
+  return LoadGame(&info[0], info[1].path);
 }
 
 RETRO_API void retro_unload_game(void)
@@ -15347,6 +15440,7 @@ RETRO_API void retro_unload_game(void)
 
   LibretroHost::s_deferred_boot_pending = false;
   LibretroHost::s_deferred_boot_path.clear();
+  LibretroHost::s_boot_exe_override.clear();
   LibretroHost::s_context_lost = false;
   LibretroHost::s_hw_render_enabled = false;
   LibretroHost::s_hw_context_valid = false;
@@ -15521,7 +15615,7 @@ mkdir -p 'src/goosestation-libretro'
 cat > 'src/goosestation-libretro/version.h' <<'PATCHEND'
 #pragma once
 
-#define GOOSESTATION_VERSION "0.6.10"
+#define GOOSESTATION_VERSION "0.6.11"
 
 #ifndef GOOSE_UPSTREAM_ID
 #define GOOSE_UPSTREAM_ID "dev"
@@ -15582,7 +15676,7 @@ wq
 PATCHEND
 # Modify: src/util/cd_image_device.cpp
 ed -s 'src/util/cd_image_device.cpp' <<'PATCHEND'
-1620a
+1621a
 #else
 
 std::unique_ptr<CDImage> CDImage::OpenDeviceImage(const char* path, Error* error)
@@ -15601,12 +15695,12 @@ bool CDImage::IsDeviceName(const char* path)
 }
 
 .
-688d
-687a
+689d
+688a
 #elif defined(__linux__) && !defined(__ANDROID__)
 .
-184d
-183a
+185d
+184a
 #if defined(_WIN32) && defined(_MSC_VER)
 .
 wq
@@ -16884,7 +16978,6 @@ void Deko3DDevice::DrawIndexedWithPushConstants(u32 index_count, u32 base_index,
 }
 
 void Deko3DDevice::Dispatch(u32, u32, u32, u32, u32, u32) {}
-void Deko3DDevice::DispatchWithPushConstants(u32, u32, u32, u32, u32, u32, const void*, u32) {}
 
 GPUPresentResult Deko3DDevice::BeginPresent(GPUSwapChain* swap_chain, u32 clear_color)
 {
@@ -17136,8 +17229,6 @@ public:
                                     u32 push_constants_size) override;
   void Dispatch(u32 threads_x, u32 threads_y, u32 threads_z, u32 group_size_x, u32 group_size_y,
                 u32 group_size_z) override;
-  void DispatchWithPushConstants(u32 threads_x, u32 threads_y, u32 threads_z, u32 group_size_x, u32 group_size_y,
-                                 u32 group_size_z, const void* push_constants, u32 push_constants_size) override;
 
   GPUPresentResult BeginPresent(GPUSwapChain* swap_chain, u32 clear_color) override;
   void EndPresent(GPUSwapChain* swap_chain, bool explicit_present, u64 present_time) override;
@@ -19019,6 +19110,8 @@ ed -s 'src/util/dyn_libs.cpp' <<'PATCHEND'
 
   g_dyn_shaderc.shaderc_compilation_status_to_string = shaderc_compilation_status_to_string_fallback;
   g_dyn_shaderc.shaderc_optimize_spv = nullptr;
+  g_dyn_shaderc.shaderc_compile_options_set_generate_nonsemantic_debug_info = nullptr;
+  g_dyn_shaderc.shaderc_compile_options_set_generate_nonsemantic_debug_source = nullptr;
 
   compiler = g_dyn_shaderc.shaderc_compiler_initialize();
   if (!compiler)
@@ -19219,19 +19312,22 @@ wq
 PATCHEND
 # Modify: src/util/dyn_shaderc.h
 ed -s 'src/util/dyn_shaderc.h' <<'PATCHEND'
-30a
+32a
   DYN_SHADERC_OPTIONAL_FUNCTIONS(ADD_FUNC)
 .
-24d
-23a
+26d
+25a
   X(shaderc_result_get_error_message)
 
-// Custom DuckStation extensions — optional, only in DuckStation's bundled shaderc.
-// Loaded opportunistically; fallback implementations used when not available.
+// Optional functions: DuckStation's custom extensions, and the non-semantic debug info options that only recent
+// shaderc releases have. Loaded opportunistically; fallback implementations used when not available.
 #define DYN_SHADERC_OPTIONAL_FUNCTIONS(X)                                                                              \
+  X(shaderc_compile_options_set_generate_nonsemantic_debug_info)                                                       \
+  X(shaderc_compile_options_set_generate_nonsemantic_debug_source)                                                     \
   X(shaderc_compilation_status_to_string)                                                                              \
 .
-17d
+19d
+15,16d
 7a
 // Standard shaderc functions — required, present in all shaderc builds.
 .
@@ -19242,19 +19338,17 @@ wq
 PATCHEND
 # Modify: src/util/gpu_device.cpp
 ed -s 'src/util/gpu_device.cpp' <<'PATCHEND'
-1706d
-1705a
+1730d
+1729a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-1587a
-#endif
+1606d
+1605a
+    // Only present in recent shaderc releases, so optional when using system shaderc.
+    if (nonsemantic_debug_info && g_dyn_shaderc.shaderc_compile_options_set_generate_nonsemantic_debug_info &&
+        g_dyn_shaderc.shaderc_compile_options_set_generate_nonsemantic_debug_source)
 .
-1585a
-#ifndef __LIBRETRO__
-  // System/standard shaderc's set_generate_debug_info takes only `options`; the extra
-  // arguments exist solely in DuckStation's patched shaderc.
-.
-1528a
+1545a
 
   // System shaderc doesn't provide DuckStation's custom optimizer.
   if (!g_dyn_shaderc.shaderc_optimize_spv)
@@ -19263,23 +19357,23 @@ ed -s 'src/util/gpu_device.cpp' <<'PATCHEND'
     return ret;
   }
 .
-1493a
+1510a
 #endif
 
 #ifdef __SWITCH__
     case RenderAPI::Deko3D:
       return std::make_unique<Deko3DDevice>();
 .
-1483d
-1482a
+1500d
+1499a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-542,543d
-541a
+549,550d
+548a
       WARNING_LOG("Non-standard GPU device flags: {}", message);
 .
-487d
-486a
+494d
+493a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
 49a
@@ -19434,90 +19528,90 @@ inline constexpr float DEFAULT_SCREEN_MARGIN = 10.0f;
 PATCHEND
 # Modify: src/util/input_manager.cpp
 ed -s 'src/util/input_manager.cpp' <<'PATCHEND'
-1571s/ || ImGuiManager::HasSoftwareCursor(0)//
-2726d
-2725a
+1574s/ || ImGuiManager::HasSoftwareCursor(0)//
+2752d
+2751a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-2642d
-2641a
+2668d
+2667a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-2408d
-2407a
+2424d
+2423a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-1931,1932d
-1930a
+1947,1948d
+1946a
     INFO_LOG("Controller {} disconnected.", identifier);
 .
-1929d
-1928a
+1945d
+1944a
   if (System::IsValid())
 .
-1915,1918d
-1891,1892d
-1890a
+1931,1934d
+1907,1908d
+1906a
     INFO_LOG("Controller {} connected.", identifier);
 .
-1746a
+1749a
 #endif
 .
-1744a
+1747a
 #ifndef __LIBRETRO__
 .
-1607d
-1606a
+1610d
+1609a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-1550d
-1549a
+1553d
+1552a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-1468d
-1467a
+1471d
+1470a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-1445d
-1444a
+1448d
+1447a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-1415,1419d
-1399d
-1398a
+1418,1422d
+1402d
+1401a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-1374,1390d
-900a
+1377,1393d
+903a
 #endif
 .
-892a
+895a
 #ifdef __LIBRETRO__
   return;
 #else
 .
-771d
-770a
+774d
+773a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-748d
-747a
+751d
+750a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-210d
-209a
+213d
+212a
 #elif defined(__linux__) || defined(__SWITCH__)
 .
-177d
-176a
+180d
+179a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-118d
-117a
+121d
+120a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
-44d
-43a
+45d
+44a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
 .
 5d
@@ -19525,7 +19619,6 @@ wq
 PATCHEND
 # Modify: src/util/input_manager.h
 ed -s 'src/util/input_manager.h' <<'PATCHEND'
-33,35s/^/ /
 32d
 31a
 #if defined(_WIN32) && !defined(__LIBRETRO__)
@@ -19555,7 +19648,7 @@ wq
 PATCHEND
 # Modify: src/util/media_capture.h
 ed -s 'src/util/media_capture.h' <<'PATCHEND'
-87a
+89a
 #endif // !__LIBRETRO__
 .
 4a
@@ -19597,6 +19690,8 @@ enum class MediaCaptureMode : u8
 class MediaCapture
 {
 public:
+  static constexpr const char* CONFIG_SECTION_NAME = "MediaCapture";
+
   virtual ~MediaCapture() = default;
 
   static const char* GetBackendName(MediaCaptureBackend) { return ""; }
@@ -19677,8 +19772,8 @@ wq
 PATCHEND
 # Modify: src/util/opengl_device.cpp
 ed -s 'src/util/opengl_device.cpp' <<'PATCHEND'
-283,289s/^/  /
-343a
+284,290s/^/  /
+344a
 
 #ifdef __LIBRETRO__
 void OpenGLDevice::SetExternalContext(std::unique_ptr<OpenGLContext> context)
@@ -19696,7 +19791,7 @@ void OpenGLDevice::InvalidateCachedState()
 
   m_current_pipeline = nullptr;
   m_last_program = 0;
-  m_last_vao = m_vao_cache.cend();
+  m_last_vao = nullptr;
 
   std::memset(&m_last_blend_state, 0xFF, sizeof(m_last_blend_state));
   std::memset(&m_last_rasterization_state, 0xFF, sizeof(m_last_rasterization_state));
@@ -19712,10 +19807,10 @@ void OpenGLDevice::InvalidateCachedState()
 }
 #endif
 .
-289a
+290a
     }
 .
-282a
+283a
 
 #ifdef __LIBRETRO__
   if (m_gl_context)
@@ -20052,8 +20147,8 @@ class GPUTexture;
 namespace PostProcessing {
 
 namespace Config {
-static constexpr const char* DISPLAY_CHAIN_SECTION = "PostProcessing";
-static constexpr const char* INTERNAL_CHAIN_SECTION = "InternalPostProcessing";
+inline constexpr const char* DISPLAY_CHAIN_SECTION_NAME = "PostProcessing";
+inline constexpr const char* INTERNAL_CHAIN_SECTION_NAME = "InternalPostProcessing";
 
 inline u32 GetStageCount(const SettingsInterface&, const char*) { return 0; }
 inline bool IsEnabled(const SettingsInterface&, const char*) { return false; }
@@ -20089,6 +20184,9 @@ extern "C" {
 SHADERC_EXPORT const char* shaderc_compilation_status_to_string(
     shaderc_compilation_status status);
 
+SHADERC_EXPORT void shaderc_compile_options_set_generate_nonsemantic_debug_info(shaderc_compile_options_t options);
+SHADERC_EXPORT void shaderc_compile_options_set_generate_nonsemantic_debug_source(shaderc_compile_options_t options);
+
 SHADERC_EXPORT shaderc_compilation_result_t shaderc_optimize_spv(
     const shaderc_compiler_t compiler, const void* spirv, size_t spirv_size,
     const shaderc_compile_options_t additional_options);
@@ -20099,8 +20197,8 @@ SHADERC_EXPORT shaderc_compilation_result_t shaderc_optimize_spv(
 PATCHEND
 # Modify: src/util/shadergen.cpp
 ed -s 'src/util/shadergen.cpp' <<'PATCHEND'
-824d
-823a
+832d
+831a
   ss << "  #if API_OPENGL || API_OPENGL_ES || API_VULKAN || API_DEKO3D\n";
 .
 242a
@@ -20140,14 +20238,14 @@ wq
 PATCHEND
 # Modify: src/util/vulkan_device.cpp
 ed -s 'src/util/vulkan_device.cpp' <<'PATCHEND'
-1853s/^/  /
-1854a
+1888s/^/  /
+1889a
     m_external_device = false;
 .
-1852a
+1887a
     if (!m_external_device)
 .
-1813a
+1842a
 bool VulkanDevice::CreateDeviceFromExternal(VkPhysicalDevice physical_device, VkDevice device, VkQueue graphics_queue,
                                             u32 graphics_queue_family_index, CreateFlags create_flags, Error* error)
 {
@@ -20244,7 +20342,7 @@ void VulkanDevice::SetQueueLockCallbacks(QueueCallback lock, QueueCallback unloc
 }
 
 .
-1726a
+1747a
   // If external device handles were pre-set (libretro Vulkan), use them instead of creating our own.
   if (m_pending_external_device != VK_NULL_HANDLE)
   {
@@ -20260,7 +20358,7 @@ void VulkanDevice::SetQueueLockCallbacks(QueueCallback lock, QueueCallback unloc
   }
 
 .
-1528a
+1548a
 }
 
 void VulkanDevice::DeferSemaphoreDestruction(VkSemaphore object)
@@ -20268,7 +20366,7 @@ void VulkanDevice::DeferSemaphoreDestruction(VkSemaphore object)
   m_cleanup_objects.emplace_back(GetCurrentFenceCounter(),
                                  [this, object]() { vkDestroySemaphore(m_device, object, nullptr); });
 .
-1497a
+1515a
 void VulkanDevice::SubmitCommandBufferAndSignal(VkSemaphore signal_semaphore)
 {
   if (InRenderPass())
@@ -20280,12 +20378,12 @@ void VulkanDevice::SubmitCommandBufferAndSignal(VkSemaphore signal_semaphore)
 }
 
 .
-1360a
+1361a
 
   if (m_queue_unlock_callback)
     m_queue_unlock_callback();
 .
-1339a
+1340a
   else if (signal_semaphore != VK_NULL_HANDLE)
   {
     signal_semaphores[submit_info.signalSemaphoreCount++] = signal_semaphore;
@@ -20294,19 +20392,19 @@ void VulkanDevice::SubmitCommandBufferAndSignal(VkSemaphore signal_semaphore)
   if (m_queue_lock_callback)
     m_queue_lock_callback();
 .
-1275d
-1274a
+1271d
+1270a
                                              bool explicit_present, VkSemaphore signal_semaphore)
 .
-337d
-336a
+359d
+358a
 #if defined(_WIN32) || defined(__ANDROID__)
 .
 wq
 PATCHEND
 # Modify: src/util/vulkan_device.h
 ed -s 'src/util/vulkan_device.h' <<'PATCHEND'
-390a
+387a
   bool m_external_device = false;
 
   VkPhysicalDevice m_pending_external_physical_device = VK_NULL_HANDLE;
@@ -20317,12 +20415,12 @@ ed -s 'src/util/vulkan_device.h' <<'PATCHEND'
   QueueCallback m_queue_lock_callback;
   QueueCallback m_queue_unlock_callback;
 .
-382d
-381a
+379d
+378a
   void EndAndSubmitCommandBuffer(bool wait_for_completion, VulkanSwapChain* present_swap_chain, bool explicit_present,
                                  VkSemaphore signal_semaphore = VK_NULL_HANDLE);
 .
-245a
+242a
 
   bool CreateDeviceFromExternal(VkPhysicalDevice physical_device, VkDevice device, VkQueue graphics_queue,
                                 u32 graphics_queue_family_index, CreateFlags create_flags, Error* error);
@@ -20333,18 +20431,18 @@ ed -s 'src/util/vulkan_device.h' <<'PATCHEND'
   using QueueCallback = std::function<void()>;
   void SetQueueLockCallbacks(QueueCallback lock, QueueCallback unlock);
 .
-242a
+239a
   void SubmitCommandBufferAndSignal(VkSemaphore signal_semaphore);
 
 .
-221a
+218a
   void DeferSemaphoreDestruction(VkSemaphore object);
 .
 wq
 PATCHEND
 # Modify: src/util/vulkan_loader.cpp
 ed -s 'src/util/vulkan_loader.cpp' <<'PATCHEND'
-492a
+530a
 }
 
 bool VulkanLoader::AdoptExternalInstance(VkInstance instance, PFN_vkGetInstanceProcAddr get_instance_proc_addr,
@@ -20369,26 +20467,27 @@ bool VulkanLoader::AdoptExternalInstance(VkInstance instance, PFN_vkGetInstanceP
   s_locals.reference_count = 1;
   s_locals.is_external_instance = true;
   s_locals.is_debug_instance = false;
+  s_locals.is_gpu_validation_instance = false;
   s_locals.window_type = WindowInfoType::Surfaceless;
   s_locals.optional_extensions = {};
 
   INFO_LOG("Adopted external Vulkan instance {:p}", static_cast<void*>(instance));
   return true;
 .
-465a
+502a
   s_locals.is_external_instance = false;
 .
-461a
+498a
   }
 .
-460a
+497a
   {
 .
-459a
+496a
   }
 .
-458d
-457a
+495d
+494a
   if (s_locals.is_external_instance)
   {
     // External instance is owned by the frontend (e.g., libretro) — do not destroy.
@@ -20397,14 +20496,14 @@ bool VulkanLoader::AdoptExternalInstance(VkInstance instance, PFN_vkGetInstanceP
   else if (vkDestroyInstance)
   {
 .
-65a
+67a
   bool is_external_instance = false;
 .
 wq
 PATCHEND
 # Modify: src/util/vulkan_loader.h
 ed -s 'src/util/vulkan_loader.h' <<'PATCHEND'
-35a
+36a
 bool AdoptExternalInstance(VkInstance instance, PFN_vkGetInstanceProcAddr get_instance_proc_addr, Error* error);
 
 .
