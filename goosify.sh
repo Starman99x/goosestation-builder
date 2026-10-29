@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Patch: dd4a0eb779296a525f8b10b6d9a45911ad6d088f → GooseStation 0.6.11 WORKING
+# Patch: dd4a0eb779296a525f8b10b6d9a45911ad6d088f → GooseStation 0.6.12 WORKING
 # M = smart ed (indent→s, del→d, add→a), A = copy file, D = rm
 set -e
 echo 'GOOSIFYING...'
@@ -15623,7 +15623,7 @@ mkdir -p 'src/goosestation-libretro'
 cat > 'src/goosestation-libretro/version.h' <<'PATCHEND'
 #pragma once
 
-#define GOOSESTATION_VERSION "0.6.11"
+#define GOOSESTATION_VERSION "0.6.12"
 
 #ifndef GOOSE_UPSTREAM_ID
 #define GOOSE_UPSTREAM_ID "dev"
