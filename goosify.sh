@@ -11522,13 +11522,21 @@ void LibretroHost::PushDeko3DHWVideoFrame()
   }
 
   GPUTexture* const display_texture = VideoPresenter::GetDisplayTexture();
-  const GSVector4i display_rect     = VideoPresenter::GetDisplayTextureRect();
-  const u32 width  = static_cast<u32>(display_rect.z - display_rect.x);
-  const u32 height = static_cast<u32>(display_rect.w - display_rect.y);
+  GSVector4i display_rect           = VideoPresenter::GetDisplayTextureRect();
+  u32 width  = static_cast<u32>(display_rect.z - display_rect.x);
+  u32 height = static_cast<u32>(display_rect.w - display_rect.y);
   if (width == 0 || height == 0 || !display_texture)
   {
     s_video_refresh_callback(nullptr, 320, 240, 0);
     return;
+  }
+
+  const auto [crop_top, crop_bottom] = GetFMVCrop(width, height);
+  if (crop_top + crop_bottom > 0)
+  {
+    display_rect.y += static_cast<s32>(crop_top);
+    display_rect.w -= static_cast<s32>(crop_bottom);
+    height -= (crop_top + crop_bottom);
   }
 
   auto* dk_device = static_cast<Deko3DDevice*>(g_gpu_device.get());
