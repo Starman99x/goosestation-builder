@@ -1904,6 +1904,14 @@ ed -s 'src/common/platform_strings.h' <<'PATCHEND'
 .
 wq
 PATCHEND
+# Modify: src/common/platform_strings.h (FreeBSD)
+ed -s 'src/common/platform_strings.h' <<'PATCHEND'
+?^#error Unknown OS\.?-1i
+#elifdef __FreeBSD__
+#define TARGET_OS_STR "FreeBSD"
+.
+wq
+PATCHEND
 # Modify: src/common/threading.cpp
 ed -s 'src/common/threading.cpp' <<'PATCHEND'
 996a
@@ -1983,6 +1991,37 @@ ed -s 'src/common/threading.h' <<'PATCHEND'
   static constexpr u32 NATIVE_STORAGE_SIZE = (sizeof(void*) == 8) ? 40 : 4;
 #elif defined(__SWITCH__)
   static constexpr u32 NATIVE_STORAGE_SIZE = 12;
+.
+wq
+PATCHEND
+# Modify: src/common/threading.h (FreeBSD)
+ed -s 'src/common/threading.h' <<'PATCHEND'
+?^#error Unsupported platform\.?-1i
+#elif defined(__FreeBSD__)
+  static constexpr u32 NATIVE_STORAGE_SIZE = 16;
+.
+?^#error Unsupported platform\.?-1i
+#elif defined(__FreeBSD__)
+  static constexpr u32 NATIVE_STORAGE_SIZE = 8;
+  static constexpr u32 NATIVE_STORAGE_ALIGNMENT = 8;
+.
+?^#error Unsupported platform\.?-1i
+#elif defined(__FreeBSD__)
+  static constexpr u32 NATIVE_STORAGE_SIZE = 8;
+.
+?^#error Unsupported platform\.?-1i
+#elif defined(__FreeBSD__)
+  static constexpr u32 NATIVE_STORAGE_SIZE = 8;
+.
+wq
+PATCHEND
+# Modify: src/common/threading.cpp (FreeBSD)
+ed -s 'src/common/threading.cpp' <<'PATCHEND'
+/^u32 Threading::GetProcessorCount()/;/^}/s/^#elif defined(__linux__)$/#elif defined(__linux__) || defined(__FreeBSD__)/
+1i
+#ifdef __FreeBSD__
+#include <unistd.h>
+#endif
 .
 wq
 PATCHEND
@@ -19625,6 +19664,11 @@ ed -s 'src/util/input_manager.cpp' <<'PATCHEND'
 5d
 wq
 PATCHEND
+# Modify: src/util/input_manager.cpp (FreeBSD)
+ed -s 'src/util/input_manager.cpp' <<'PATCHEND'
+/^static constexpr const std::array s_key_code_data = {/;/usb_key_code_data\.inl/s/^#elif defined(__linux__) || defined(__SWITCH__)$/& || defined(__FreeBSD__)/
+wq
+PATCHEND
 # Modify: src/util/input_manager.h
 ed -s 'src/util/input_manager.h' <<'PATCHEND'
 32d
@@ -20118,6 +20162,28 @@ static PVOID s_veh_handle = nullptr;
 15d
 14a
 #elif defined(__linux__) && (!defined(__ANDROID__) || defined(__LIBRETRO__))
+.
+wq
+PATCHEND
+# Modify: src/util/page_fault_handler.cpp (FreeBSD)
+ed -s 'src/util/page_fault_handler.cpp' <<'PATCHEND'
+?^#error Unsupported platform\.?-2i
+#elifdef __FreeBSD__
+
+#ifdef CPU_ARCH_X64
+  void* const exception_address = reinterpret_cast<void*>(info->si_addr);
+  void* const exception_pc = reinterpret_cast<void*>(static_cast<ucontext_t*>(ctx)->uc_mcontext.mc_rip);
+  const bool is_write = (static_cast<ucontext_t*>(ctx)->uc_mcontext.mc_err & 2) != 0;
+#else
+#error Unsupported architecture.
+#endif
+
+.
+/^#elif !defined(__SWITCH__)$/i
+#elif defined(__FreeBSD__)
+#include <signal.h>
+#include <ucontext.h>
+#include <unistd.h>
 .
 wq
 PATCHEND
