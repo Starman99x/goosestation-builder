@@ -1896,6 +1896,10 @@ wq
 PATCHEND
 # Modify: src/common/platform_strings.h
 ed -s 'src/common/platform_strings.h' <<'PATCHEND'
+26a
+#elifdef __FreeBSD__
+#define TARGET_OS_STR "FreeBSD"
+.
 24a
 #elifdef __ANDROID__
 #define TARGET_OS_STR "Android"
@@ -1914,13 +1918,17 @@ ed -s 'src/common/threading.cpp' <<'PATCHEND'
 #elif defined(_WIN32)
   (void)name;
 .
-950a
+948a
+  else
+    return 1;
 #elif defined(__SWITCH__)
   u64 core_mask = 0;
   if (R_SUCCEEDED(svcGetInfo(&core_mask, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0)) && core_mask != 0)
     return static_cast<uint32_t>(std::popcount(core_mask));
-  else
-    return 1;
+.
+941d
+940a
+#elif defined(__linux__) || defined(__FreeBSD__)
 .
 893a
 #elif defined(__SWITCH__)
@@ -1940,6 +1948,10 @@ ed -s 'src/common/threading.cpp' <<'PATCHEND'
   }
   return 0;
 .
+92a
+#elif defined(__FreeBSD__)
+  return static_cast<uintptr_t>(pthread_getthreadid_np());
+.
 48a
 #elif defined(__SWITCH__)
 #include <bit>
@@ -1956,27 +1968,42 @@ wq
 PATCHEND
 # Modify: src/common/threading.h
 ed -s 'src/common/threading.h' <<'PATCHEND'
+317a
+#elif defined(__FreeBSD__)
+  static constexpr u32 NATIVE_STORAGE_SIZE = 16;
+.
 315a
 #elif defined(__ANDROID__)
   static constexpr u32 NATIVE_STORAGE_SIZE = (sizeof(void*) == 8) ? 16 : 4;
 #elif defined(__SWITCH__)
   static constexpr u32 NATIVE_STORAGE_SIZE = 12;
 .
-288a
-  static constexpr u32 NATIVE_STORAGE_ALIGNMENT = 8;
+289a
 #elif defined(__ANDROID__)
   static constexpr u32 NATIVE_STORAGE_SIZE = (sizeof(void*) == 8) ? 48 : 4;
   static constexpr u32 NATIVE_STORAGE_ALIGNMENT = alignof(void*);
 #elif defined(__SWITCH__)
   static constexpr u32 NATIVE_STORAGE_SIZE = 16;
+  static constexpr u32 NATIVE_STORAGE_ALIGNMENT = 8;
+#elif defined(__FreeBSD__)
+  static constexpr u32 NATIVE_STORAGE_SIZE = sizeof(void*);
+  static constexpr u32 NATIVE_STORAGE_ALIGNMENT = alignof(void*);
 .
 287d
 286a
 #elif defined(__APPLE__) || (defined(__linux__) && !defined(__ANDROID__))
 .
+208a
+#elif defined(__FreeBSD__)
+  static constexpr u32 NATIVE_STORAGE_SIZE = sizeof(void*);
+.
 206a
 #elif defined(__SWITCH__)
   static constexpr u32 NATIVE_STORAGE_SIZE = 16;
+.
+159a
+#elif defined(__FreeBSD__)
+  static constexpr u32 NATIVE_STORAGE_SIZE = sizeof(void*);
 .
 155a
 #elif defined(__ANDROID__)
@@ -19608,7 +19635,7 @@ ed -s 'src/util/input_manager.cpp' <<'PATCHEND'
 .
 213d
 212a
-#elif defined(__linux__) || defined(__SWITCH__)
+#elif defined(__linux__) || defined(__SWITCH__) || defined(__FreeBSD__)
 .
 180d
 179a
@@ -19909,6 +19936,24 @@ void PageFaultHandler::Uninstall()
   }
 
 .
+295a
+  const bool is_write = IsStoreInstruction(exception_pc);
+#else
+#error Unsupported architecture.
+#endif
+
+#elifdef __FreeBSD__
+
+#ifdef CPU_ARCH_X64
+  ucontext_t* const context = static_cast<ucontext_t*>(ctx);
+  void* const exception_address = reinterpret_cast<void*>(info->si_addr);
+  void* const exception_pc = reinterpret_cast<void*>(context->uc_mcontext.mc_rip);
+  const bool is_write = (context->uc_mcontext.mc_err & 2) != 0;
+#elifdef CPU_ARCH_ARM64
+  ucontext_t* const context = static_cast<ucontext_t*>(ctx);
+  void* const exception_address = reinterpret_cast<void*>(info->si_addr);
+  void* const exception_pc = reinterpret_cast<void*>(context->uc_mcontext.mc_gpregs.gp_elr);
+.
 271a
 
 static bool s_installed = false;
@@ -20117,7 +20162,7 @@ static PVOID s_veh_handle = nullptr;
 .
 15d
 14a
-#elif defined(__linux__) && (!defined(__ANDROID__) || defined(__LIBRETRO__))
+#elif (defined(__linux__) && (!defined(__ANDROID__) || defined(__LIBRETRO__))) || defined(__FreeBSD__)
 .
 wq
 PATCHEND
